@@ -1,103 +1,13 @@
-Chrome Opener Toolkit
-ভার্সন: v1.0.0 — Diagnostics Checked
-রিলিজ তারিখ: 2026-12-01
+# Chrome Opener Toolkit — Documentation Notice
 
-নিরাপদ আপডেটের সারাংশ
-====================
+This legacy-named file is retained so existing links do not break. The project documentation is now maintained in English.
 
-1) প্রোফাইল খোলা/পর্যবেক্ষণের সময় foreground/focus বদলানো হয় না।
-2) Chrome উইন্ডো বন্ধে WM_CLOSE অনুরোধ পাঠানো হয়; Enter পাঠিয়ে Save/Leave
-   prompt-এ স্বয়ংক্রিয় উত্তর দেওয়া হয় না।
-3) unreadable পেজকে উপরে তোলা, অদৃশ্য করা বা Z-order বদলানো বন্ধ।
-4) reset-time parser-এ reset/return/available/try again/come back এবং
-   relative hours/minutes ধরনের বাক্য যোগ হয়েছে। সময় না পাওয়া গেলে আগের
-   5 ঘণ্টার fallback বজায় আছে।
-5) Shutdown script আগে Chrome স্বাভাবিকভাবে বন্ধ হতে দেয়। Chrome রয়ে গেলে
-   shutdown বাতিল। Chrome বন্ধ হলে Windows-এর স্বাভাবিক shutdown চালায়,
-   /f ব্যবহার করে না; অন্য অ্যাপকে জোর করে বন্ধ করার নির্দেশ নেই।
-   Windows কোনো অ্যাপের Save prompt/বাধা পেলে স্বাভাবিক blocker আচরণ দেখাবে;
-   প্রয়োজনে ব্যবহারকারীকে Save/Cancel বেছে নিতে হবে।
+Start here:
+- README.md
+- docs/USER_GUIDE.md
+- docs/LIMIT_DETECTION.md
+- docs/SHUTDOWN_AND_CLEANUP.md
+- CHANGELOG.md
+- Diagnostics/README_BN.txt
 
-পরীক্ষা:
-- Python AST syntax check করা হয়েছে।
-- Windows UI Automation, Chrome rendering এবং পূর্ণ shutdown blocker আচরণ
-  এই পরিবেশে end-to-end পরীক্ষা করা সম্ভব হয়নি।
-- profile_state.json ও activity_log.txt অপরিবর্তিত রাখুন। পুরোনো schedule/log
-  বজায় রাখতে এগুলো মূল toolkit folder-এ আগের মতোই রাখুন।
-
-গুরুত্বপূর্ণ সীমাবদ্ধতা (ফোকাস):
-Chrome নিজে নতুন উইন্ডো তৈরি করার মুহূর্তে foreground activation ঘটাতে পারে।
-স্ক্রিপ্ট উইন্ডো শনাক্ত হওয়ার সঙ্গে সঙ্গে SWP_NOACTIVATE দিয়ে সেটিকে পেছনে পাঠায়,
-কিন্তু Chrome/Windows-এর window-creation race-এর কারণে একেবারে শূন্য সময়ের জন্যও
-ফোকাস বদলাবে না—এমন গ্যারান্টি Win32 window launch দিয়ে দেওয়া যায় না।
-কঠোর নিশ্চয়তা চাইলে Chrome-কে আলাদা non-interactive desktop/session-এ চালাতে হবে,
-যা এই টুলকিটের বর্তমান নকশার বাইরে।
-
-Shutdown সংশোধন:
-Chrome-এর শেষ উইন্ডো বন্ধ হওয়ার পর background-only chrome.exe process রয়ে গেলেও
-এখন আর সেটিকে খোলা উইন্ডো ধরে shutdown বাতিল করবে না। কোনো দৃশ্যমান Chrome window
-থাকলে shutdown বাতিল হবে। অন্য অ্যাপের graceful shutdown ও veto Windows নিজে সামলায়।
-
-নতুন: ডায়াগনস্টিক ও বাগ বিশ্লেষণ
---------------------------------
-এখন Diagnostics\\events.jsonl-এ ব্যাকগ্রাউন্ডে স্ক্যানের সময়, ফলাফল, unreadable অবস্থা,
-UI Automation exception এবং reset-time parse/fallback সিদ্ধান্ত রেকর্ড হবে।
-সহজ সারাংশ পেতে Analyze_Diagnostics.bat চালান। বিস্তারিত নির্দেশনা Diagnostics\\README_BN.txt-এ।
-সমস্যা রিপোর্ট করলে diagnostics_report.txt, events.jsonl এবং activity_log.txt দিন।
-লগে পেজ/চ্যাটের সম্পূর্ণ লেখা রাখা হয় না। এই ব্যবস্থা নিজে কোড ঠিক করে না;
-সমস্যার প্রমাণ সংগ্রহ করে যাতে নিরাপদে বাগ শনাক্ত ও সংশোধন করা যায়।
-
-v1.0.1 — বাগ সংশোধন (2026-12-09)
-================================
-1) বড় পেজে (চ্যাটের মতো) লিমিটের মতো শব্দ পেলে জানালা আর বন্ধ হয় না; শুধু সতর্কতা লেখা হয়।
-   সীমা: LIMIT_MAX_PAGE_NODES = 100 (Chrome_Opener.py-এর উপরে বদলানো যায়)।
-2) নতুন খোলা জানালাকে আর ভুল করে "পড়া যায়নি" লেখা হয় না; পরের স্ক্যানে পরীক্ষা হয়।
-3) একটা লেখা পড়তে ত্রুটি হলে শুধু ওই লেখাটা বাদ যায়, পুরো জানালা "পড়া যায়নি" হয় না।
-4) "5 AM" (মিনিট ছাড়া) ধরনের সময় এখন পড়া যায়। সময় না পেলে ডায়াগনস্টিকে লেখার ধরন
-   (সংখ্যা/AM-PM/কোলন আছে কি না) থাকে, লেখাটা নিজে থাকে না।
-5) Chrome আগে থেকে চালু থাকলে শুরুতে সতর্কতা লেখা হয়।
-6) জানালা খোলার ২ মিনিটের মধ্যে হারিয়ে গেলে ৬০ সেকেন্ড অপেক্ষা করে তারপর আবার খোলে।
-7) ভুল নামের ডুপ্লিকেট Shout_Down.py বাদ দেওয়া হয়েছে।
-
-এখনো ঠিক করা হয়নি: হাতে খোলা জানালা (যেমন 'Work') লিমিট দেখালে বন্ধ হয় — এটা টুলের নকশা।
-পরীক্ষা: শুধু Python syntax ও সময় পড়ার অংশ পরীক্ষা হয়েছে; Windows-এ চালিয়ে দেখা হয়নি।
-
-v1.0.2 — পুরো স্ক্রিনের জানালা (2026-12-16)
-===========================================
-নতুন খোলা প্রোফাইলের জানালা এখন পুরো স্ক্রিনে (টাস্কবার বাদে) খোলে, ফোকাস না বদলে।
-বন্ধ করতে Chrome_Opener.py-এর উপরে OPEN_FULL_WINDOW = False করুন।
-Windows-এ চালিয়ে দেখা হয়নি।
-
-v1.0.3 — Shutdown-এর আগে নিরাপদ Temp Cleanup (2026-12-17)
-=========================================================
-Chrome_Opener_Shut_Down.py এখন Chrome স্বাভাবিকভাবে বন্ধ হওয়ার পর Windows shutdown
-চাওয়ার আগে বর্তমান ব্যবহারকারীর AppData\\Local\\Temp ফোল্ডারে ২৪ ঘণ্টার বেশি পুরোনো
-temporary file পরিষ্কারের চেষ্টা করে।
-
-নিরাপত্তার সীমা:
-- শুধু যাচাই করা বর্তমান ব্যবহারকারীর AppData\\Local\\Temp ফোল্ডার পরীক্ষা হয়।
-- ২৪ ঘণ্টার কম বয়সী ফাইল রাখা হয়।
-- Downloads, Documents, Desktop, Recycle Bin, Chrome profile/cache/cookies/session,
-  profile_state.json, activity_log.txt এবং Diagnostics ফোল্ডার স্পর্শ করা হয় না।
-- ব্যবহারাধীন/লক থাকা বা মুছতে না-পারা ফাইল বাদ যায়; জোর করে মুছে না।
-- সর্বোচ্চ ৪৫ সেকেন্ড পরিষ্কারের চেষ্টা; সময় শেষ হলে বাকি ফাইল রেখে shutdown চালায়।
-- Chrome-এর দৃশ্যমান উইন্ডো বন্ধ না হলে cleanup ও shutdown—দুটিই বাতিল।
-- অন্য অ্যাপ force-close করার জন্য shutdown /f ব্যবহার করা হয় না।
-
-পরীক্ষার অবস্থা:
-এই পরিবর্তনটি GitHub-এ যোগ করা হয়েছে, কিন্তু বাস্তব Windows কম্পিউটারে চালিয়ে
-পরীক্ষা করা হয়নি। প্রথমবার চালানোর আগে গুরুত্বপূর্ণ কাজ save করে নিন।
-v1.0.4 — Claude dated usage-limit banner detection (2026-12-17)
-==============================================================
-Chrome_Opener.py-তে "Your usage limit resets Dec 18 at 3:40 AM." ধরনের
-বার্তা এখন নির্দিষ্টভাবে শনাক্ত করার নিয়ম যোগ হয়েছে।
-
-1) এই নির্দিষ্ট usage-limit banner বড় Claude chat page-এ দেখা গেলেও
-   সাধারণ বড়-পেজ false-positive guard-এর কারণে আর উপেক্ষিত হবে না।
-2) "resets" ও সময়ের মাঝখানে থাকা মাস/তারিখ (যেমন Dec 18) পড়া হবে।
-3) বছর লেখা না থাকলে কম্পিউটারের স্থানীয় বর্তমান বছর ব্যবহার হবে।
-4) নির্দিষ্ট reset time-এর সঙ্গে আগের মতো ১০ মিনিট buffer যোগ হবে।
-5) অন্য generic limit wording-এর ক্ষেত্রে বড়-পেজ নিরাপত্তা পরীক্ষা আগের মতো থাকবে।
-
-পরীক্ষা: তারিখ-সময় pattern-টি screenshot-এর বাক্য দিয়ে আলাদাভাবে পরীক্ষা করা হয়েছে।
-বাস্তব Chrome/Windows UI Automation-এ end-to-end পরীক্ষা এখনো প্রয়োজন।
+See VERSION.txt for the current documented version.
