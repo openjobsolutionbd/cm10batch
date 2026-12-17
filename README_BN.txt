@@ -38,16 +38,14 @@ Chrome-এর শেষ উইন্ডো বন্ধ হওয়ার পর b
 এখন আর সেটিকে খোলা উইন্ডো ধরে shutdown বাতিল করবে না। কোনো দৃশ্যমান Chrome window
 থাকলে shutdown বাতিল হবে। অন্য অ্যাপের graceful shutdown ও veto Windows নিজে সামলায়।
 
-
 নতুন: ডায়াগনস্টিক ও বাগ বিশ্লেষণ
 --------------------------------
-এখন Diagnostics\events.jsonl-এ ব্যাকগ্রাউন্ডে স্ক্যানের সময়, ফলাফল, unreadable অবস্থা,
+এখন Diagnostics\\events.jsonl-এ ব্যাকগ্রাউন্ডে স্ক্যানের সময়, ফলাফল, unreadable অবস্থা,
 UI Automation exception এবং reset-time parse/fallback সিদ্ধান্ত রেকর্ড হবে।
-সহজ সারাংশ পেতে Analyze_Diagnostics.bat চালান। বিস্তারিত নির্দেশনা Diagnostics\README_BN.txt-এ।
+সহজ সারাংশ পেতে Analyze_Diagnostics.bat চালান। বিস্তারিত নির্দেশনা Diagnostics\\README_BN.txt-এ।
 সমস্যা রিপোর্ট করলে diagnostics_report.txt, events.jsonl এবং activity_log.txt দিন।
 লগে পেজ/চ্যাটের সম্পূর্ণ লেখা রাখা হয় না। এই ব্যবস্থা নিজে কোড ঠিক করে না;
 সমস্যার প্রমাণ সংগ্রহ করে যাতে নিরাপদে বাগ শনাক্ত ও সংশোধন করা যায়।
-
 
 v1.0.1 — বাগ সংশোধন (2026-12-09)
 ================================
@@ -69,3 +67,23 @@ v1.0.2 — পুরো স্ক্রিনের জানালা (2026-12-
 নতুন খোলা প্রোফাইলের জানালা এখন পুরো স্ক্রিনে (টাস্কবার বাদে) খোলে, ফোকাস না বদলে।
 বন্ধ করতে Chrome_Opener.py-এর উপরে OPEN_FULL_WINDOW = False করুন।
 Windows-এ চালিয়ে দেখা হয়নি।
+
+v1.0.3 — Shutdown-এর আগে নিরাপদ Temp Cleanup (2026-12-17)
+=========================================================
+Chrome_Opener_Shut_Down.py এখন Chrome স্বাভাবিকভাবে বন্ধ হওয়ার পর Windows shutdown
+চাওয়ার আগে বর্তমান ব্যবহারকারীর AppData\\Local\\Temp ফোল্ডারে ২৪ ঘণ্টার বেশি পুরোনো
+temporary file পরিষ্কারের চেষ্টা করে।
+
+নিরাপত্তার সীমা:
+- শুধু যাচাই করা বর্তমান ব্যবহারকারীর AppData\\Local\\Temp ফোল্ডার পরীক্ষা হয়।
+- ২৪ ঘণ্টার কম বয়সী ফাইল রাখা হয়।
+- Downloads, Documents, Desktop, Recycle Bin, Chrome profile/cache/cookies/session,
+  profile_state.json, activity_log.txt এবং Diagnostics ফোল্ডার স্পর্শ করা হয় না।
+- ব্যবহারাধীন/লক থাকা বা মুছতে না-পারা ফাইল বাদ যায়; জোর করে মুছে না।
+- সর্বোচ্চ ৪৫ সেকেন্ড পরিষ্কারের চেষ্টা; সময় শেষ হলে বাকি ফাইল রেখে shutdown চালায়।
+- Chrome-এর দৃশ্যমান উইন্ডো বন্ধ না হলে cleanup ও shutdown—দুটিই বাতিল।
+- অন্য অ্যাপ force-close করার জন্য shutdown /f ব্যবহার করা হয় না।
+
+পরীক্ষার অবস্থা:
+এই পরিবর্তনটি GitHub-এ যোগ করা হয়েছে, কিন্তু বাস্তব Windows কম্পিউটারে চালিয়ে
+পরীক্ষা করা হয়নি। প্রথমবার চালানোর আগে গুরুত্বপূর্ণ কাজ save করে নিন।
