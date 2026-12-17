@@ -1,23 +1,38 @@
-ডায়াগনস্টিক লগ কীভাবে ব্যবহার করবেন
-====================================
+# Diagnostics Guide
 
-১) Chrome_Opener চালু থাকলে স্বয়ংক্রিয়ভাবে Diagnostics\events.jsonl ফাইলে ইভেন্ট জমা হবে।
-২) এতে সেশন শুরু/শেষ, প্রতিটি উইন্ডো স্ক্যানের সময়, পেজ পড়া গেছে কি না,
-   UI Automation ব্যর্থতা, reset time parse হয়েছে কি না এবং কোন নিয়মে reopen time
-   নির্ধারণ হয়েছে—এসব থাকবে।
-৩) সহজ রিপোর্ট বানাতে Analyze_Diagnostics.bat চালান। রিপোর্ট হবে
-   Diagnostics\diagnostics_report.txt ফাইলে।
-৪) সমস্যা হলে diagnostics_report.txt, events.jsonl এবং activity_log.txt একসঙ্গে দিন।
+## What Is Logged
 
-গোপনীয়তা ও নিরাপত্তা
---------------------
-- ওয়েবপেজের সম্পূর্ণ লেখা বা চ্যাটের বিষয়বস্তু ডায়াগনস্টিক লগে রাখা হয় না।
-- প্রোফাইলের লেবেল/নাম, উইন্ডো হ্যান্ডেল, সময় এবং ত্রুটির তথ্য থাকতে পারে।
-- ডায়াগনস্টিক লেখা ব্যর্থ হলেও মূল মনিটরিং থামবে না।
-- লগ ৫ MB ছাড়ালে আগের ফাইল তারিখসহ archive হবে; স্বয়ংক্রিয়ভাবে মুছে ফেলা হবে না।
-- লগিং চালু করতে আলাদা কোনো বাটন বা ফোকাস পরিবর্তন লাগে না।
+When Chrome_Opener.py is running, diagnostic events are appended to Diagnostics/events.jsonl. Depending on the event, records can include:
 
-সীমাবদ্ধতা
-----------
-এই রিপোর্ট সম্ভাব্য সমস্যার জায়গা চিহ্নিত করে; নিজে নিজে কোড পরিবর্তন করে না।
-কোড বদলানোর আগে events.jsonl ও activity_log.txt দেখে কারণ যাচাই করতে হবে।
+- Session start and stop events.
+- Window scan timestamps, outcomes, and durations.
+- Whether a page Document control was found and how many named page nodes were read.
+- UI Automation scan failures and individual node-read errors.
+- Reset-time parsing outcomes, parsed values, and fallback decisions.
+
+## Generate a Human-Readable Report
+
+1. Run Analyze_Diagnostics.bat.
+2. The report is written to Diagnostics/diagnostics_report.txt.
+3. Review the report together with activity_log.txt and events.jsonl when troubleshooting.
+
+The analyzer summarizes scan outcomes, scan durations, reset decisions, fallback counts, and UI scan/fatal errors.
+
+## Privacy and Retention
+
+- The diagnostic logger is designed not to store complete web-page text or chat content.
+- Profile labels/names, window handles, timestamps, event types, and error details may be recorded.
+- Diagnostic logging failures should not stop the main monitoring loop.
+- When the JSONL log exceeds 5 MB, the previous log is archived with a date suffix; the archive is not automatically deleted.
+- Review logs before sharing them because operational metadata can still be sensitive.
+
+## Troubleshooting Guidance
+
+- Many unreadable scans: check Chrome accessibility, UI Automation, page loading, and whether Chrome was launched with the expected flags.
+- High scan durations: reduce the number of concurrent profiles or investigate slow windows.
+- Many reset fallbacks: inspect the exact reset wording exposed to the scanner and improve the parser only after confirming the wording.
+- Repeated exceptions: include the report and relevant diagnostic events in a bug report.
+
+## What the Report Does Not Do
+
+The report identifies patterns that may help locate a problem. It does not automatically repair code, change settings, or prove the root cause. Review the source events before changing the implementation.
