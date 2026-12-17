@@ -1,0 +1,46 @@
+# Changelog
+
+All notable repository changes are recorded here. Dates use ISO format (YYYY-MM-DD).
+
+## 1.0.4 — 2026-12-17
+
+### Added
+- Added recognition of Claude's dated usage-limit banner, for example: "Your usage limit resets Dec 18 at 3:40 AM."
+- Added parsing for month/day/time reset messages, including abbreviated and full English month names.
+- Added a trusted-phrase exception for the exact "your usage limit resets" banner so it is not rejected solely because it appears on a large chat page.
+- Added English project documentation covering setup, operation, detection logic, diagnostics, shutdown cleanup, safety boundaries, and testing status.
+
+### Notes
+- The reset date parser uses the current local year when the message omits a year.
+- The existing 10-minute reset buffer remains in effect.
+- Windows UI Automation end-to-end validation is still required.
+
+## 1.0.3 — 2026-12-17
+
+### Added
+- Added a pre-shutdown cleanup attempt for old files in the verified current user's AppData\Local\Temp directory.
+- Restricted eligible files to those older than 24 hours.
+- Added a 45-second cleanup time limit.
+- Added safeguards to skip symbolic links and inaccessible or locked items.
+- Kept normal shutdown behavior without the /f force-close option.
+
+## 1.0.2 — 2026-12-16
+
+### Added
+- Added the full-window launch option for newly opened profile windows.
+- Added Chrome accessibility/rendering flags used by the monitoring workflow.
+
+## 1.0.1 — 2026-12-09
+
+### Changed
+- Added safeguards for limit-like wording found inside large pages.
+- Improved handling of newly opened windows and individual UI Automation node errors.
+- Expanded reset-time recognition, including hour-only AM/PM wording.
+- Added diagnostic details for reset-time parsing and fallback decisions.
+
+### Fixed
+- Avoided treating some newly opened or partially unreadable windows as verified clear pages.
+
+## Earlier development
+
+The repository also contains the initial profile-opening, profile-state persistence, window monitoring, and diagnostics implementation. See the source history for the complete commit-by-commit record.
