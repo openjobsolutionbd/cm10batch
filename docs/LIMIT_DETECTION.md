@@ -1,0 +1,85 @@
+# Claude Usage-Limit Detection and Reset-Time Parsing
+
+## Purpose
+
+The monitor scans the accessibility tree of each tracked Chrome window. It looks for known Claude usage-limit messages and, when a reliable reset time is available, schedules that profile to be retried after the reset time plus a safety buffer.
+
+This feature depends on the text exposed by Chrome's Windows UI Automation tree. It does not inspect Claude's private APIs or account data.
+
+## Known Message Phrases
+
+The current high-confidence phrase list includes:
+
+- Upgrade to keep chatting
+- out of free
+- free messages return
+- your usage limit resets
+- hit your limit
+- reached your limit
+- reached your usage limit
+- reached the limit
+- out of messages
+- message limit
+
+Matching is case-insensitive. Claude may change its wording or page layout; new phrases should be added only after checking that they do not commonly occur in ordinary conversation text.
+
+## Large-Page Safeguard
+
+A generic limit-like phrase found deep inside a large chat page may be part of a user's conversation rather than an actual limit banner. The monitor therefore has a page-size safeguard based on the number of named UI Automation nodes found under the page's Document control.
+
+The exact phrase "your usage limit resets" is currently treated as a trusted status-banner phrase and can bypass that large-page safeguard. This exception was added for Claude's usage-limit banner, which may appear in a page whose accessibility tree contains many nodes.
+
+This is a deliberate trade-off:
+- It helps detect the exact Claude banner even on a large chat page.
+- It increases the importance of keeping the trusted phrase specific.
+- Do not add broad phrases such as "limit" or "reset" to the trusted list.
+
+## Reset-Time Formats
+
+The parser supports:
+- Clock times such as "resets at 4:30 PM".
+- Hour-only times such as "resets at 5 AM".
+- Relative durations such as "try again in 2 hours" or "available in 30 minutes".
+- Calendar-date wording such as "Your usage limit resets Dec 18 at 3:40 AM."
+
+For a calendar date:
+- Month names may be abbreviated or written in full.
+- The day number is read from the message.
+- If the message does not include a year, the computer's current local year is used.
+- The time is interpreted using the computer's local time zone because the script uses the local system clock.
+
+The current example is expected to parse as December 18 at 3:40 AM when the computer's local current year is 2026.
+
+## Scheduling Buffer and Fallback
+
+The main script currently defines:
+- RESET_BUFFER_MINUTES = 10
+- DEFAULT_REOPEN_WAIT_HOURS = 5
+- RETRY_BACKOFF_MINUTES = 5
+
+The normal scheduled reopen time is the parsed reset time plus the 10-minute buffer. If parsing fails, the script uses the configured five-hour fallback. If Claude still reports a limit shortly after the expected reset, the retry/backoff logic can schedule another attempt.
+
+A fallback time is an estimate, not confirmation of the real account reset time.
+
+## UI Automation Scan Behavior
+
+The scanner reads named controls from the Chrome window's UI Automation tree. It continues reading a limited number of controls after finding a phrase so that a separate reset-time control can also be captured. UI Automation may expose the banner and date/time as separate controls, or may change their order.
+
+If the reset time is not captured in the same scan result, the parser may fall back to the default wait. Check activity_log.txt and Diagnostics/events.jsonl rather than assuming a successful detection always means successful time parsing.
+
+## Troubleshooting
+
+1. Confirm the monitor was restarted after updating the script.
+2. Close existing Chrome windows and relaunch through the toolkit so the configured accessibility flags are applied.
+3. Check activity_log.txt for the detected phrase and the scheduled reopen time.
+4. Run Analyze_Diagnostics.bat and inspect the reset-time decision and fallback counts.
+5. If detection still fails, capture the exact banner wording and the corresponding diagnostic events. Do not share private chat content unnecessarily.
+
+## Known Limitations
+
+- Claude may change the banner wording, DOM structure, or accessibility tree.
+- The script has not been fully validated against every Chrome/Windows configuration.
+- The monitor does not guarantee that Claude's displayed reset time is the account's authoritative server-side reset time.
+- Local clock or time-zone errors on the PC can affect scheduling.
+- The date parser assumes the current local year when the message omits a year; year-boundary wording should be tested carefully.
+- UI Automation can fail temporarily or return incomplete data. The monitor should treat unreadable pages as unverified rather than as proof that no limit exists.
