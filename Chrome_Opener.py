@@ -40,16 +40,20 @@ TARGET_URL = "https://claude.ai/new"
 TARGET_PHRASES = [
     "Upgrade to keep chatting",
     "out of free",
-    "free messages return",   # "Your free messages return at <time>"
-    "your usage limit resets", # "Your usage limit resets at <time>"
-    # Extra wordings, so a changed message still gets caught. All of them are
-    # specific enough not to appear on a healthy page. Add more here if needed.
+    "free messages return",
+    "your usage limit resets",
     "hit your limit",
     "reached your limit",
     "reached your usage limit",
     "reached the limit",
     "out of messages",
     "message limit",
+]
+
+# This exact Claude usage-limit banner is a high-confidence UI status message.
+# It is allowed to bypass the large-chat-page safeguard below.
+TRUSTED_LIMIT_PHRASES = [
+    "your usage limit resets",
 ]
 
 # Chrome switches added to every launch. They only take effect when this script
@@ -110,6 +114,18 @@ _last_resource_wait_log = 0.0
 
 # Matches "resets at 4:30 PM", "until 2:50 AM" or "return at 12:40 AM" and captures
 # the time. \s also covers non-breaking / narrow no-break spaces before AM/PM.
+# Claude sometimes inserts a calendar date between "resets" and "at".
+# Example: "Your usage limit resets Dec 18 at 3:40 AM."
+RESET_DATE_TIME_PATTERN = re.compile(
+    r'\\b(?:resets?|returns?|available)\\b.*?'
+    r'(?P<month>Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|'
+    r'Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)'
+    r'\\s+(?P<day>\\d{1,2})'
+    r'(?:,?\\s+(?P<year>20\\d{2}))?'
+    r'\\s+at\\s+(?P<clock>\\d{1,2}:\\d{2}\\s*[AP]\\.?\\s*M\\.?)',
+    re.IGNORECASE,
+)
+
 RESET_TIME_PATTERNS = [
     re.compile(
         r'\b(?:resets?|resetting|will\s+reset|returns?|returning|will\s+return|'
@@ -729,6 +745,22 @@ def parse_reset_time_today(text):
     """Extract an explicit clock time or relative duration from the limit text."""
     if not text:
         return None, None
+    date_match = RESET_DATE_TIME_PATTERN.search(text)
+    if date_match:
+        month_text = date_match.group("month")
+        day = int(date_match.group("day"))
+        year = int(date_match.group("year") or datetime.now().year)
+        clock_text = re.sub(r"\\s+", " ", date_match.group("clock").replace(".", "")).strip().upper()
+        date_formats = ("%b %d %Y %I:%M %p", "%B %d %Y %I:%M %p")
+        for date_format in date_formats:
+            try:
+                candidate = datetime.strptime(
+                    f"{month_text} {day} {year} {clock_text}", date_format
+                )
+                return candidate, date_match.group(0).strip()
+            except ValueError:
+                continue
+
     for pattern in RESET_TIME_PATTERNS:
         match = pattern.search(text)
         if not match:
@@ -951,8 +983,11 @@ def watch_open_windows(state):
                          result=("limit" if hit else "readable_clear" if readable else "unreadable"),
                          named_nodes=total, page_document_found=doc_seen, page_nodes=page_nodes,
                          minimum_page_nodes=MIN_PAGE_NODES)
-        if hit and page_nodes > LIMIT_MAX_PAGE_NODES:
-            # Suspicious: limit wording inside a big page (probably a normal chat).
+        trusted_banner = bool(hit) and any(
+            phrase.casefold() in hit.casefold() for phrase in TRUSTED_LIMIT_PHRASES
+        )
+        if hit and page_nodes > LIMIT_MAX_PAGE_NODES and not trusted_banner:
+            # Generic limit-like wording inside a big page may be normal chat text.
             # Never close it automatically; warn at most every 5 minutes.
             last = info.get("suspect_logged")
             if last is None or (datetime.now() - last) >= timedelta(minutes=5):
