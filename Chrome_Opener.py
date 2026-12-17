@@ -117,12 +117,12 @@ _last_resource_wait_log = 0.0
 # Claude sometimes inserts a calendar date between "resets" and "at".
 # Example: "Your usage limit resets Dec 18 at 3:40 AM."
 RESET_DATE_TIME_PATTERN = re.compile(
-    r'\\b(?:resets?|returns?|available)\\b.*?'
+    r'\b(?:resets?|returns?|available)\b.*?'
     r'(?P<month>Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|'
     r'Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)'
-    r'\\s+(?P<day>\\d{1,2})'
-    r'(?:,?\\s+(?P<year>20\\d{2}))?'
-    r'\\s+at\\s+(?P<clock>\\d{1,2}:\\d{2}\\s*[AP]\\.?\\s*M\\.?)',
+    r'\s+(?P<day>\d{1,2})'
+    r'(?:,?\s+(?P<year>20\d{2}))?'
+    r'\s+at\s+(?P<clock>\d{1,2}:\d{2}\s*[AP]\.?\s*M\.?)',
     re.IGNORECASE,
 )
 
@@ -750,7 +750,7 @@ def parse_reset_time_today(text):
         month_text = date_match.group("month")
         day = int(date_match.group("day"))
         year = int(date_match.group("year") or datetime.now().year)
-        clock_text = re.sub(r"\\s+", " ", date_match.group("clock").replace(".", "")).strip().upper()
+        clock_text = re.sub(r"\s+", " ", date_match.group("clock").replace(".", "")).strip().upper()
         date_formats = ("%b %d %Y %I:%M %p", "%B %d %Y %I:%M %p")
         for date_format in date_formats:
             try:
