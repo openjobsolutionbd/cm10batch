@@ -1,0 +1,6 @@
+Chrome Opener Toolkit
+Version: v1.0.2
+Release: Full window
+Release date: 2026-12-16
+
+এই ভার্সনটি শনাক্ত করার জন্য VERSION.txt রাখা হয়েছে।
