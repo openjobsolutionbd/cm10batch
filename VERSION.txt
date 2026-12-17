@@ -1,6 +1,6 @@
 Chrome Opener Toolkit
-Version: v1.0.2
-Release: Full window
-Release date: 2026-12-16
+Version: 1.0.4
+Release: Claude dated usage-limit detection and English documentation
+Release date: 2026-12-17
 
-এই ভার্সনটি শনাক্ত করার জন্য VERSION.txt রাখা হয়েছে।
+This file identifies the documented toolkit version.
