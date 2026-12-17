@@ -13,9 +13,8 @@ except ImportError:
 
 BROWSER_LABEL = "Google Chrome"
 
-# Cleanup policy: only the current user's Windows Temp folder(s), and only
-# items older than 24 hours. Personal files, browser data and toolkit data
-# are deliberately outside the cleanup scope.
+# Cleanup only the current user's verified AppData\Local\Temp folder,
+# and only items older than 24 hours.
 TEMP_FILE_MAX_AGE_SECONDS = 24 * 60 * 60
 CLEANUP_TIMEOUT_SECONDS = 45
 
@@ -93,18 +92,24 @@ def target_windows():
 
 
 def target_browser_running():
-    # A background-only Chrome process may legitimately remain after its last
-    # window closes. Only a remaining visible Chrome frame means close is blocked.
+    # Background-only Chrome processes may remain after the last window closes.
     return bool(target_windows())
 
 
 def safe_user_temp_roots():
-    """Return only verified per-user AppData\Local\Temp directories."""
-    candidates = []
+    """Return only verified per-user AppData\\Local\\Temp directories."""
     local_app_data = os.environ.get("LOCALAPPDATA")
-    if local_app_data:
-        candidates.append(Path(local_app_data) / "Temp")
+    if not local_app_data:
+        return []
 
+    try:
+        expected_parent = Path(local_app_data).resolve(strict=True)
+        if expected_parent.name.casefold() != "local" or expected_parent.parent.name.casefold() != "appdata":
+            return []
+    except (OSError, RuntimeError):
+        return []
+
+    candidates = [expected_parent / "Temp"]
     temp_env = os.environ.get("TEMP") or os.environ.get("TMP")
     if temp_env:
         candidates.append(Path(temp_env))
@@ -116,18 +121,10 @@ def safe_user_temp_roots():
             if candidate.is_symlink():
                 continue
             root = candidate.resolve(strict=True)
-            # Do not accept arbitrary TEMP/TMP values: require the conventional
-            # ...\AppData\Local\Temp location and the current user's AppData.
-            if root.name.casefold() != "temp":
+            if root.name.casefold() != "temp" or root.parent != expected_parent or not root.is_dir():
                 continue
-            if root.parent.name.casefold() != "local" or root.parent.parent.name.casefold() != "appdata":
-                continue
-            if local_app_data:
-                expected_parent = Path(local_app_data).resolve(strict=True)
-                if root.parent != expected_parent:
-                    continue
             key = os.path.normcase(str(root))
-            if key not in seen and root.is_dir():
+            if key not in seen:
                 seen.add(key)
                 roots.append(root)
         except (OSError, RuntimeError):
@@ -136,7 +133,7 @@ def safe_user_temp_roots():
 
 
 def clean_user_temp():
-    """Delete only stale items in verified user Temp; skip locks and errors."""
+    """Delete stale items in verified user Temp; skip links, locks and errors."""
     roots = safe_user_temp_roots()
     if not roots:
         print("Cleanup: no verified user Temp folder found; nothing was deleted.")
@@ -150,8 +147,6 @@ def clean_user_temp():
     timed_out = False
 
     for root in roots:
-        # Bottom-up traversal lets us remove a directory only after its stale
-        # contents are gone. Symlinks are never followed or removed.
         for current, dirnames, filenames in os.walk(root, topdown=False, followlinks=False):
             if time.monotonic() >= deadline:
                 timed_out = True
@@ -167,10 +162,10 @@ def clean_user_temp():
                     if item.is_symlink() or not item.is_file():
                         skipped += 1
                         continue
-                    if item.stat(follow_symlinks=False).st_mtime < cutoff:
+                    if item.lstat().st_mtime < cutoff:
                         item.unlink()
                         deleted_files += 1
-                except (OSError, PermissionError):
+                except OSError:
                     skipped += 1
 
             if timed_out:
@@ -184,12 +179,10 @@ def clean_user_temp():
                 try:
                     if item.is_symlink() or not item.is_dir():
                         continue
-                    # Remove only empty, old directories. Recent content keeps
-                    # its parent directory intact.
-                    if item.stat(follow_symlinks=False).st_mtime < cutoff:
+                    if item.lstat().st_mtime < cutoff:
                         item.rmdir()
                         deleted_dirs += 1
-                except (OSError, PermissionError):
+                except OSError:
                     skipped += 1
 
         if timed_out:
@@ -203,7 +196,7 @@ def clean_user_temp():
     )
     if timed_out:
         print(f"Cleanup time limit ({CLEANUP_TIMEOUT_SECONDS}s) reached; remaining items were left untouched.")
-    print("Cleanup scope: current user's AppData\\Local\\Temp only; files newer than 24 hours were kept.")
+    print("Only current user's AppData\\Local\\Temp was checked; items newer than 24 hours were kept.")
 
 
 print("Requesting Google Chrome windows to close normally (no forced close)...")
