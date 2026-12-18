@@ -1601,7 +1601,7 @@ def scan_chats_for_profile(profile, hwnd, info):
                     time.sleep(CHAT_ACTION_SETTLE_SECONDS)
                     still_present = _find_chat_action(hwnd)
                     current_clicked.add(current_action_key)
-                    if still_present is None:
+                    if still_present is None or still_present[0] != current_label:
                         log(f"[{profile}] [current page] clicked and verified {current_label}.")
                         diagnostic_event("chat_action_click_verified", profile=profile,
                                          chat="current_page", action=current_label)
@@ -1696,7 +1696,7 @@ def scan_chats_for_profile(profile, hwnd, info):
                             time.sleep(CHAT_ACTION_SETTLE_SECONDS)
                             still_present = _find_chat_action(hwnd)
                             clicked_titles.add(title)
-                            if still_present is None:
+                            if still_present is None or still_present[0] != label:
                                 log(f"[{profile}] [{title}] clicked and verified in-chat {label}.")
                                 diagnostic_event("chat_action_click_verified", profile=profile,
                                                  chat=title, action=label)
