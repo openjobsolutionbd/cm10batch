@@ -330,7 +330,10 @@ def record_launch_success(profile, info, new_hwnd, hit, state, readable=True):
             # Keep tracking a window that did not close so the watcher can try again.
             info["hwnd"] = new_hwnd
             info["reopen_at"] = None
-            log(f"[{profile}] window could not be closed yet; keeping it under monitoring.")
+            # Keep this profile at the head of the one-at-a-time queue until
+            # its limited window has closed successfully, including reset retries.
+            info["batch_complete"] = False
+            log(f"[{profile}] window could not be closed yet; keeping it under monitoring before advancing.")
     elif not user32.IsWindow(new_hwnd):
         # Closed (by the user or by Chrome) while it was still loading: there is
         # nothing to verify, so don't track a dead handle or claim anything about it.
