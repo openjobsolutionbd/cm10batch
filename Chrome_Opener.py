@@ -209,9 +209,6 @@ user32.SetWindowPos.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, 
 user32.SetWindowPos.restype = ctypes.c_bool
 user32.GetForegroundWindow.restype = ctypes.c_void_p
 
-PROFILE_IDENTITY_TAG_PREFIX = "ClaudeAutomationProfileIdentity:"
-
-
 # ---------- logging + persistence ----------
 
 LOG_RETENTION_DAYS = 3
@@ -604,8 +601,10 @@ def identify_manual_windows(state, plist, display_to_folders):
     found = 0
     tracked_hwnds = {s["hwnd"] for s in state.values() if s["hwnd"] is not None}
     for hwnd in chrome_windows():
-        if hwnd in tracked_hwnds or get_profile_identity_for_window(hwnd, plist) is not None:
-            continue  # already tracked or already tagged with a stable identity
+        if (hwnd in tracked_hwnds
+                or get_profile_identity_for_window(hwnd, plist) is not None
+                or get_profile_index_for_window(hwnd) is not None):
+            continue  # already tracked or tagged (including an unverified legacy tag)
         texts = window_texts(hwnd)
         if not texts:
             continue
