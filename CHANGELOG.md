@@ -10,7 +10,7 @@ All notable repository changes are recorded here. Dates use ISO format (YYYY-MM-
 - Does not activate the next group until every profile in the current group has reached a detected limit and its window has closed successfully.
 - Persists per-profile batch completion so progress survives Toolkit restarts.
 - Keeps completed earlier groups eligible for their individually scheduled reset-time reopen attempts, subject to the seven-window cap.
-- Adds batch activation and completion diagnostics plus platform-independent scheduler tests.
+- Adds batch activation, per-group completion, and all-groups-complete diagnostics plus platform-independent scheduler tests.
 
 ### Compatibility and behavior
 - Legacy saved profiles with a pending reopen_at are treated as having completed their first run.
