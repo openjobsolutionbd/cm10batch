@@ -27,6 +27,7 @@ For older state files that do not contain batch_complete, a profile with a non-n
 ## Logs and diagnostics
 
 - batch_activated records the newly active group number, group size, and completed count.
+- batch_completed records each group whose profiles have all completed their first pass.
 - all_batches_complete records that every profile has completed its initial pass; only due reset-time reopens remain.
 - Human-readable logs report the active group and its progress.
 
