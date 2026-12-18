@@ -18,6 +18,7 @@ from profile_identity import (
 )
 from duplicate_profile_guard import ProfileLaunchLock, running_profile_folders
 from state_recovery import read_state_with_backup, is_valid_state_file
+from batch_scheduler import active_batch_index, eligible_profiles
 
 try:
     import psutil
@@ -36,8 +37,8 @@ except ImportError:
     raise SystemExit(1)
 
 MAX_PROFILES = 35
-MAX_CONCURRENT_PROFILES = 10   # never more than this many open at the same time
-BATCH_SIZE = 10                # open up to this many profiles together in one batch
+MAX_CONCURRENT_PROFILES = 7   # never more than this many open at the same time
+BATCH_SIZE = 7                # profiles are processed in ordered groups of seven
 BATCH_LAUNCH_GAP_SECONDS = 0.15  # tiny gap between launches inside a batch (no scanning in between)
 MAX_WAIT_FOR_WINDOW = 20  # only wait for the OS window; page verification runs in the watcher
 CHECK_INTERVAL_SECONDS = 0.35
@@ -329,6 +330,7 @@ def record_launch_success(profile, info, new_hwnd, hit, state, readable=True):
         if close_window(new_hwnd):
             info["hwnd"] = None
             info["reopen_at"] = new_reset_at
+            info["batch_complete"] = True
         else:
             # Keep tracking a window that did not close so the watcher can try again.
             info["hwnd"] = new_hwnd
@@ -362,7 +364,7 @@ def load_state(plist):
     present. hwnd is never restored here -- reconnect_existing_windows()
     handles finding still-open windows separately."""
     state = {p: {"hwnd": None, "reopen_at": None, "fail_count": 0, "backoff_until": None,
-                 "unverified_since": None} for p in plist}
+                 "batch_complete": False, "unverified_since": None} for p in plist}
     backup_file = STATE_FILE.with_suffix(STATE_FILE.suffix + ".bak")
     saved, source, primary_error, backup_error = read_state_with_backup(STATE_FILE, backup_file)
     if source == "backup":
@@ -390,6 +392,8 @@ def load_state(plist):
         if info.get("backoff_until"):
             state[profile]["backoff_until"] = datetime.fromisoformat(info["backoff_until"])
         state[profile]["fail_count"] = info.get("fail_count", 0)
+        # Legacy pending-reset records have already completed their first run.
+        state[profile]["batch_complete"] = info.get("batch_complete", bool(info.get("reopen_at")))
     if restored:
         source_name = STATE_FILE.name if source == "primary" else backup_file.name
         log(f"Restored {restored} pending reopen schedule(s) from {source_name}.")
@@ -405,6 +409,7 @@ def save_state(state):
                 "reopen_at": info["reopen_at"].isoformat() if info["reopen_at"] else None,
                 "backoff_until": info["backoff_until"].isoformat() if info["backoff_until"] else None,
                 "fail_count": info["fail_count"],
+                "batch_complete": bool(info.get("batch_complete", False)),
             }
             for profile, info in state.items()
         }
@@ -1062,6 +1067,7 @@ def handle_limit_hit(profile, info, hwnd, hit_text):
         info["hwnd"] = None
         info["launched_at"] = None
         info["reopen_at"] = reset_at
+        info["batch_complete"] = True
         info["unverified_since"] = None
         info["unreadable_first"] = None
         info["unread_start"] = None
@@ -1239,9 +1245,12 @@ if chrome_processes():
 display_to_folders = load_profile_display_names(plist)
 save_state(state)
 
-print("\nOpening profiles in batches and watching continuously. Press Ctrl+C to stop.\n")
+print("\nOpening profiles in ordered batches of 7 and watching continuously. "
+      "The next batch waits until every profile in the current batch has hit its limit and closed. "
+      "Press Ctrl+C to stop.\n")
 
 cycle_count = 0
+last_reported_batch = object()
 last_heartbeat = time.time()
 pass_seconds = 0.0
 
@@ -1259,10 +1268,27 @@ try:
                 save_state(state)
 
         # PHASE 2: if there are free slots, open the due profiles together as one batch.
+        completed = {p for p in plist if state[p].get("batch_complete", False)}
+        active_index = active_batch_index(plist, completed, BATCH_SIZE)
+        if active_index != last_reported_batch:
+            batch_count = (len(plist) + BATCH_SIZE - 1) // BATCH_SIZE
+            if active_index < batch_count:
+                batch_profiles = plist[active_index * BATCH_SIZE:(active_index + 1) * BATCH_SIZE]
+                finished_in_batch = sum(1 for p in batch_profiles if p in completed)
+                log(f"Batch {active_index + 1} active: {finished_in_batch} of {len(batch_profiles)} profiles completed.")
+                diagnostic_event("batch_activated", batch_number=active_index + 1,
+                                 batch_size=len(batch_profiles), completed=finished_in_batch)
+            else:
+                log("All initial profile batches are complete; only due reset-time reopens remain.")
+                diagnostic_event("all_batches_complete", profiles=len(plist))
+            last_reported_batch = active_index
+
         free_slots = MAX_CONCURRENT_PROFILES - open_window_count(state)
         if free_slots > 0:
             now = datetime.now()
             due = due_profiles(state, plist, running_profile_names(), now)
+            allowed = set(eligible_profiles(plist, completed, BATCH_SIZE))
+            due = [(p, i) for p, i in due if p in allowed]
             if due and resources_safe_for_launch():
                 failed = launch_batch(due[:min(free_slots, BATCH_SIZE)], state)
 
