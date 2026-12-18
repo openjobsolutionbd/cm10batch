@@ -14,7 +14,7 @@ If the py command is unavailable, install Python from the official Python distri
 
 ## 2. Keep the Toolkit Together
 
-Keep the Python scripts, batch files, profile_state.json, and activity_log.txt in the same toolkit folder. Do not move or delete the state and log files while the monitor is running.
+Keep the Python scripts, helper modules, tests, batch files, profile_state.json, and activity_log.txt in the same toolkit folder. Do not move or delete the state and log files while the monitor is running.
 
 ## 3. Start Monitoring
 

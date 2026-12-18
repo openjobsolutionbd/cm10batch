@@ -1,6 +1,6 @@
 Chrome Opener Toolkit
-Version: 1.0.4
-Release: Claude dated usage-limit detection and English documentation
-Release date: 2026-12-17
+Version: 1.0.5
+Release: Stable Chrome profile window identity
+Release date: 2026-12-18
 
 This file identifies the documented toolkit version.
