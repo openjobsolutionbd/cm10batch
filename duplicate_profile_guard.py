@@ -39,8 +39,11 @@ class ProfileLaunchLock:
     def acquire(self):
         if self._handle is not None:
             return True
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        handle = open(self.path, "a+b")
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            handle = open(self.path, "a+b")
+        except OSError:
+            return False
         try:
             if os.name == "nt":
                 import msvcrt
