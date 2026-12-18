@@ -53,7 +53,7 @@ Diagnostics record error descriptions and filenames, not browser page contents.
 ## Tests
 
 ~~~text
-py -m unittest tests.test_state_recovery -v
+py -m unittest discover -s tests -p "test_state_recovery.py" -v
 py -m unittest discover -s tests -v
 ~~~
 
