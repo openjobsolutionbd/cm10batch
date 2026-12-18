@@ -1,0 +1,152 @@
+{
+  "Default": {
+    "reopen_at": null,
+    "backoff_until": null,
+    "fail_count": 0
+  },
+  "Profile 3": {
+    "reopen_at": "2026-12-18T14:50:00",
+    "backoff_until": null,
+    "fail_count": 0
+  },
+  "Profile 4": {
+    "reopen_at": "2026-12-18T14:40:00",
+    "backoff_until": null,
+    "fail_count": 0
+  },
+  "Profile 5": {
+    "reopen_at": null,
+    "backoff_until": null,
+    "fail_count": 0
+  },
+  "Profile 6": {
+    "reopen_at": "2026-12-18T14:40:00",
+    "backoff_until": null,
+    "fail_count": 0
+  },
+  "Profile 7": {
+    "reopen_at": "2026-12-18T14:40:00",
+    "backoff_until": null,
+    "fail_count": 0
+  },
+  "Profile 8": {
+    "reopen_at": "2026-12-18T17:00:00",
+    "backoff_until": null,
+    "fail_count": 0
+  },
+  "Profile 9": {
+    "reopen_at": "2026-12-18T14:40:00",
+    "backoff_until": null,
+    "fail_count": 0
+  },
+  "Profile 10": {
+    "reopen_at": null,
+    "backoff_until": null,
+    "fail_count": 0
+  },
+  "Profile 11": {
+    "reopen_at": "2026-12-18T14:40:00",
+    "backoff_until": null,
+    "fail_count": 0
+  },
+  "Profile 12": {
+    "reopen_at": null,
+    "backoff_until": null,
+    "fail_count": 0
+  },
+  "Profile 13": {
+    "reopen_at": "2026-12-18T19:15:43.083586",
+    "backoff_until": null,
+    "fail_count": 0
+  },
+  "Profile 14": {
+    "reopen_at": "2026-12-18T17:10:00",
+    "backoff_until": null,
+    "fail_count": 0
+  },
+  "Profile 15": {
+    "reopen_at": null,
+    "backoff_until": null,
+    "fail_count": 0
+  },
+  "Profile 16": {
+    "reopen_at": "2026-12-18T14:40:00",
+    "backoff_until": null,
+    "fail_count": 0
+  },
+  "Profile 17": {
+    "reopen_at": null,
+    "backoff_until": null,
+    "fail_count": 0
+  },
+  "Profile 18": {
+    "reopen_at": "2026-12-18T14:40:00",
+    "backoff_until": null,
+    "fail_count": 0
+  },
+  "Profile 19": {
+    "reopen_at": "2026-12-18T14:50:00",
+    "backoff_until": null,
+    "fail_count": 0
+  },
+  "Profile 20": {
+    "reopen_at": null,
+    "backoff_until": null,
+    "fail_count": 0
+  },
+  "Profile 21": {
+    "reopen_at": "2026-12-18T14:40:00",
+    "backoff_until": null,
+    "fail_count": 0
+  },
+  "Profile 22": {
+    "reopen_at": "2026-12-18T17:20:00",
+    "backoff_until": null,
+    "fail_count": 0
+  },
+  "Profile 23": {
+    "reopen_at": "2026-12-18T14:50:00",
+    "backoff_until": null,
+    "fail_count": 0
+  },
+  "Profile 24": {
+    "reopen_at": "2026-12-18T14:40:00",
+    "backoff_until": null,
+    "fail_count": 0
+  },
+  "Profile 25": {
+    "reopen_at": "2026-12-18T14:40:00",
+    "backoff_until": null,
+    "fail_count": 0
+  },
+  "Profile 26": {
+    "reopen_at": "2026-12-18T14:50:00",
+    "backoff_until": null,
+    "fail_count": 0
+  },
+  "Profile 27": {
+    "reopen_at": "2026-12-18T14:40:00",
+    "backoff_until": null,
+    "fail_count": 0
+  },
+  "Profile 28": {
+    "reopen_at": "2026-12-19T05:50:00",
+    "backoff_until": null,
+    "fail_count": 0
+  },
+  "Profile 29": {
+    "reopen_at": "2026-12-18T16:20:00",
+    "backoff_until": null,
+    "fail_count": 0
+  },
+  "Profile 31": {
+    "reopen_at": "2026-12-18T15:20:00",
+    "backoff_until": null,
+    "fail_count": 0
+  },
+  "Profile 32": {
+    "reopen_at": "2026-12-19T02:20:00",
+    "backoff_until": null,
+    "fail_count": 0
+  }
+}
