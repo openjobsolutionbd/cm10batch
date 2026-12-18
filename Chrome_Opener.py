@@ -1250,7 +1250,7 @@ print("\nOpening profiles in ordered batches of 7 and watching continuously. "
       "Press Ctrl+C to stop.\n")
 
 cycle_count = 0
-last_reported_batch = object()
+last_reported_batch = None
 last_heartbeat = time.time()
 pass_seconds = 0.0
 
@@ -1272,6 +1272,15 @@ try:
         active_index = active_batch_index(plist, completed, BATCH_SIZE)
         if active_index != last_reported_batch:
             batch_count = (len(plist) + BATCH_SIZE - 1) // BATCH_SIZE
+            if last_reported_batch is None:
+                newly_completed = range(active_index)
+            elif active_index > last_reported_batch:
+                newly_completed = range(last_reported_batch, min(active_index, batch_count))
+            else:
+                newly_completed = ()
+            for completed_index in newly_completed:
+                log(f"Batch {completed_index + 1} completed.")
+                diagnostic_event("batch_completed", batch_number=completed_index + 1)
             if active_index < batch_count:
                 batch_profiles = plist[active_index * BATCH_SIZE:(active_index + 1) * BATCH_SIZE]
                 finished_in_batch = sum(1 for p in batch_profiles if p in completed)
