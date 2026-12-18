@@ -23,7 +23,9 @@ A valid primary file always takes precedence over the backup.
 The state document must be a JSON object keyed by non-empty profile-folder
 names. Each profile value must be an object. Optional `reopen_at` and
 `backoff_until` values must be null or ISO-formatted datetime strings.
-Optional `fail_count` must be a non-negative integer; booleans are rejected.
+Optional `batch_complete` must be a boolean and records whether the profile
+has completed its first pass through its ordered seven-profile batch. Optional
+`fail_count` must be a non-negative integer; booleans are rejected.
 Unknown fields are ignored for forward compatibility. Older records that omit
 optional fields remain supported.
 
