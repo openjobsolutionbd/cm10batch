@@ -1297,13 +1297,25 @@ try:
             if resources_safe_for_launch() or state[pending_profile].get("hwnd") is not None:
                 inspect_profile_once(pending_profile, profile_index, state, initial_pass=True)
         else:
-            # The first pass is complete. Only profiles with a saved reset time
-            # may reopen; never cycle back through clear profiles from the start.
-            due = due_reset_profiles(state, plist, running_profile_names(), datetime.now())
-            if due:
-                profile, profile_index = due[0]
-                if resources_safe_for_launch() or state[profile].get("hwnd") is not None:
-                    inspect_profile_once(profile, profile_index, state, initial_pass=False)
+            # The first pass is complete. Finish verifying any reset-reopened
+            # page that is still unreadable before considering another profile.
+            unverified_profile = next(
+                (p for p in plist
+                 if state[p].get("hwnd") is not None
+                 and state[p].get("unverified_since") is not None),
+                None
+            )
+            if unverified_profile is not None:
+                profile_index = plist.index(unverified_profile)
+                inspect_profile_once(unverified_profile, profile_index, state, initial_pass=False)
+            else:
+                # Only profiles with a saved reset time may reopen; never cycle
+                # back through clear profiles from the start.
+                due = due_reset_profiles(state, plist, running_profile_names(), datetime.now())
+                if due:
+                    profile, profile_index = due[0]
+                    if resources_safe_for_launch():
+                        inspect_profile_once(profile, profile_index, state, initial_pass=False)
 
         pass_seconds = time.time() - pass_started
 
