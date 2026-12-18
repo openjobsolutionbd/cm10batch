@@ -18,7 +18,6 @@ from profile_identity import (
 )
 from duplicate_profile_guard import ProfileLaunchLock, running_profile_folders
 from state_recovery import read_state_with_backup, is_valid_state_file
-from batch_scheduler import active_batch_index, eligible_profiles
 
 try:
     import psutil
@@ -36,10 +35,6 @@ except ImportError:
     input("\nPress Enter to exit...")
     raise SystemExit(1)
 
-MAX_PROFILES = 35
-MAX_CONCURRENT_PROFILES = 7   # never more than this many open at the same time
-BATCH_SIZE = 7                # profiles are processed in ordered groups of seven
-BATCH_LAUNCH_GAP_SECONDS = 0.15  # tiny gap between launches inside a batch (no scanning in between)
 MAX_WAIT_FOR_WINDOW = 20  # only wait for the OS window; page verification runs in the watcher
 CHECK_INTERVAL_SECONDS = 0.35
 TARGET_URL = "https://claude.ai/new"
@@ -350,7 +345,8 @@ def record_launch_success(profile, info, new_hwnd, hit, state, readable=True):
     elif readable:
         info["hwnd"] = new_hwnd
         info["reopen_at"] = None
-        log(f"[{profile}] open and clear.")
+        info["batch_complete"] = True
+        log(f"[{profile}] open and clear; first inspection completed.")
     else:
         info["hwnd"] = new_hwnd
         info["reopen_at"] = None
@@ -1150,70 +1146,27 @@ def watch_open_windows(state):
             # Recheck in the background; do not alter focus, visibility, or z-order.
 
 
-# ---------- phase 2: batch launcher ----------
+# ---------- sequential profile inspection + reset-time reopen ----------
 
-def due_profiles(state, plist, running_profiles, now):
-    """Profiles that are closed, past their reopen/backoff time, and not already running."""
+def due_reset_profiles(state, plist, running_profiles, now):
+    """Only profiles with a persisted reset time may reopen after the first pass."""
     due = []
     for idx, profile in enumerate(plist):
         info = state[profile]
-        if info["hwnd"] is not None:
+        if info["hwnd"] is not None or info["reopen_at"] is None:
             continue
-        if info["reopen_at"] is not None and now < info["reopen_at"]:
-            continue  # still waiting for the reset time
+        if now < info["reopen_at"]:
+            continue
         if info["backoff_until"] is not None and now < info["backoff_until"]:
-            continue  # this profile has been failing -- waiting out its backoff
+            continue
         if profile in running_profiles:
-            continue  # already open outside our tracking -- leave it alone
+            continue
         due.append((profile, idx))
     return due
 
 
-def launch_batch(batch, state):
-    """Open due profiles without ever intentionally exceeding the live window cap.
-
-    Recheck the OS window count before EVERY launch. This also accounts for
-    windows the user opened manually while a batch was in progress. Profiles
-    left over when the cap is reached remain due and can be considered later.
-    Returns the list of (profile, idx) that failed to open.
-    """
-    failed = []
-    log(f"Opening up to {len(batch)} profile(s): " + ", ".join(p for p, _ in batch))
-    for position, (profile, idx) in enumerate(batch):
-        current_count = open_window_count(state)
-        if current_count >= MAX_CONCURRENT_PROFILES:
-            remaining = len(batch) - position
-            log(f"Concurrent window limit reached ({current_count}/{MAX_CONCURRENT_PROFILES}); "
-                f"deferring {remaining} profile(s) in this batch.")
-            break
-        info = state[profile]
-        new_hwnd, hit, readable, launch_status = launch_profile(profile, idx)
-        if launch_status in ("locked", "already_running"):
-            # A concurrent instance or an already-running Chrome process owns
-            # this profile. This is not a launch failure and must not add backoff.
-            continue
-        if launch_status == "existing" and new_hwnd is not None:
-            info["hwnd"] = new_hwnd
-            info["reopen_at"] = None
-            log(f"[{profile}] attached to an already-open window; monitoring it.")
-            save_state(state)
-            continue
-        if new_hwnd is None:
-            record_launch_failure(profile, info)
-            failed.append((profile, idx))
-        else:
-            record_launch_success(profile, info, new_hwnd, hit, state, readable)
-        time.sleep(BATCH_LAUNCH_GAP_SECONDS)
-    return failed
-
-
 def open_window_count(state):
-    """Count live top-level windows, not just HWNDs recorded in our state.
-
-    The OS enumeration is authoritative for the concurrency cap. The union
-    with valid tracked HWNDs is a defensive fallback if enumeration briefly
-    misses a window; using a set prevents double-counting the same HWND.
-    """
+    """Count live target-Chrome windows for status reporting only; there is no window cap."""
     live_hwnds = set(all_target_chrome_windows())
     for info in state.values():
         hwnd = info.get("hwnd")
@@ -1222,35 +1175,103 @@ def open_window_count(state):
     return len(live_hwnds)
 
 
-# ================= main: watch first, then open a batch, repeat =================
+def inspect_profile_once(profile, index, state, initial_pass):
+    """Open (or attach to) one profile, wait for a readable stable page, and inspect it once.
 
-plist = profiles()[:MAX_PROFILES]
+    The caller never advances to another profile until this function confirms a
+    readable result. An unreadable page remains the current profile and is retried.
+    """
+    info = state[profile]
+    now = datetime.now()
+    hwnd = info.get("hwnd")
+
+    if hwnd is not None and not user32.IsWindow(hwnd):
+        info["hwnd"] = None
+        info["launched_at"] = None
+        info["unverified_since"] = None
+        info["unreadable_first"] = None
+        info["unread_start"] = None
+        hwnd = None
+
+    if hwnd is None:
+        if info.get("reopen_at") is not None and now < info["reopen_at"]:
+            return "waiting"
+        if info.get("backoff_until") is not None and now < info["backoff_until"]:
+            return "waiting"
+        hwnd, _, _, launch_status = launch_profile(profile, index)
+        if launch_status in ("locked", "already_running"):
+            # Do not launch a duplicate or assume an unidentifiable running window is clear.
+            return "waiting"
+        if hwnd is None:
+            record_launch_failure(profile, info)
+            return "failed"
+        info["hwnd"] = hwnd
+        info["launched_at"] = datetime.now()
+        save_state(state)
+        if launch_status == "launched":
+            log(f"[{profile}] opened; waiting for the page to finish loading before inspection.")
+        else:
+            log(f"[{profile}] attached to its existing window; waiting for a readable page.")
+
+    hit, readable = wait_for_page_or_limit(hwnd, max_wait_seconds=30)
+    if not user32.IsWindow(hwnd):
+        info["hwnd"] = None
+        info["launched_at"] = None
+        info["backoff_until"] = datetime.now() + timedelta(seconds=60)
+        save_state(state)
+        log(f"[{profile}] window disappeared before its page could be verified; retrying this profile later.")
+        return "failed"
+
+    page_nodes = _last_scan_info[2]
+    trusted_banner = bool(hit) and any(
+        phrase.casefold() in hit.casefold() for phrase in TRUSTED_LIMIT_PHRASES
+    )
+    if hit and page_nodes > LIMIT_MAX_PAGE_NODES and not trusted_banner:
+        diagnostic_event("limit_suspected_false_positive", profile=profile, page_nodes=page_nodes)
+        log(f"[{profile}] limit-like wording found on a large page ({page_nodes} nodes); "
+            "not closing it because this may be ordinary chat text.")
+        hit = None
+        readable = True
+
+    if not readable:
+        info["unverified_since"] = info.get("unverified_since") or datetime.now()
+        info["unread_start"] = info.get("unread_start") or datetime.now()
+        log(f"[{profile}] page is not readable yet; keeping this profile open and rechecking it before moving on. {scan_diag()}")
+        save_state(state)
+        return "unverified"
+
+    record_launch_success(profile, info, hwnd, hit, state, readable=True)
+    if hit:
+        return "limited"
+    return "clear"
+
+
+# ================= main: one profile at a time, one initial pass =================
+
+plist = profiles()
 
 log("=" * 64)
 log("SMART CHROME PROFILE OPENER + LIMIT WATCHER -- session started")
 diagnostic_event("session_start", python=platform.python_version(), windows=platform.platform(),
-                 profiles_detected=len(plist), max_concurrent=MAX_CONCURRENT_PROFILES,
-                 check_interval_seconds=CHECK_INTERVAL_SECONDS,
+                 profiles_detected=len(plist), check_interval_seconds=CHECK_INTERVAL_SECONDS,
                  readability_check=READABILITY_CHECK, min_page_nodes=MIN_PAGE_NODES)
-log(f"Detected profiles={len(plist)} max_concurrent={MAX_CONCURRENT_PROFILES} batch_size={BATCH_SIZE} "
-    f"check_interval={CHECK_INTERVAL_SECONDS}s safe_cpu<={SAFE_CPU_PERCENT:.0f}% "
-    f"safe_ram<={SAFE_RAM_PERCENT:.0f}% retries=one end-of-pass retry + exponential backoff")
+log(f"Detected profiles={len(plist)}. Each profile will be opened and inspected individually, "
+    "in order, exactly once during the initial pass.")
 
 state = load_state(plist)
 reconnect_existing_windows(state, plist)
 if chrome_processes():
     log("NOTE: Chrome was already running when this script started. Chrome ignores the page-reading "
-        "switches in that case, so some windows may stay unreadable for several minutes. For a clean "
-        "start, run Chrome_Opener_Close_All first.")
+        "switches in that case, so some windows may stay unreadable. Existing windows will be checked "
+        "one at a time; the next profile will wait until the current page is readable.")
 display_to_folders = load_profile_display_names(plist)
 save_state(state)
 
-print("\nOpening profiles in ordered batches of 7 and watching continuously. "
-      "The next batch waits until every profile in the current batch has hit its limit and closed. "
-      "Press Ctrl+C to stop.\n")
+print("\nOpening and inspecting profiles one by one. Each profile is checked once in the initial pass; "
+      "clear profiles stay open, limited profiles are closed normally and scheduled for their reset time. "
+      "After the last profile, the initial pass will not start over. Press Ctrl+C to stop.\n")
 
 cycle_count = 0
-last_reported_batch = None
 last_heartbeat = time.time()
 pass_seconds = 0.0
 
@@ -1259,73 +1280,40 @@ try:
         cycle_count += 1
         pass_started = time.time()
 
-        # PHASE 1: scan every open window first, so limits are caught quickly.
-        watch_open_windows(state)
-        pass_seconds = time.time() - pass_started
-
         if display_to_folders and cycle_count % IDENTIFY_MANUAL_EVERY_N_CYCLES == 0:
             if identify_manual_windows(state, plist, display_to_folders):
                 save_state(state)
 
-        # PHASE 2: if there are free slots, open the due profiles together as one batch.
-        completed = {p for p in plist if state[p].get("batch_complete", False)}
-        active_index = active_batch_index(plist, completed, BATCH_SIZE)
-        if active_index != last_reported_batch:
-            batch_count = (len(plist) + BATCH_SIZE - 1) // BATCH_SIZE
-            if last_reported_batch is None:
-                newly_completed = range(active_index)
-            elif active_index > last_reported_batch:
-                newly_completed = range(last_reported_batch, min(active_index, batch_count))
-            else:
-                newly_completed = ()
-            for completed_index in newly_completed:
-                log(f"Batch {completed_index + 1} completed.")
-                diagnostic_event("batch_completed", batch_number=completed_index + 1)
-            if active_index < batch_count:
-                batch_profiles = plist[active_index * BATCH_SIZE:(active_index + 1) * BATCH_SIZE]
-                finished_in_batch = sum(1 for p in batch_profiles if p in completed)
-                log(f"Batch {active_index + 1} active: {finished_in_batch} of {len(batch_profiles)} profiles completed.")
-                diagnostic_event("batch_activated", batch_number=active_index + 1,
-                                 batch_size=len(batch_profiles), completed=finished_in_batch)
-            else:
-                log("All initial profile batches are complete; only due reset-time reopens remain.")
-                diagnostic_event("all_batches_complete", profiles=len(plist))
-            last_reported_batch = active_index
+        # Always finish the earliest uninspected profile before opening another.
+        pending_profile = next(
+            (p for p in plist if not state[p].get("batch_complete", False)),
+            None
+        )
+        if pending_profile is not None:
+            profile_index = plist.index(pending_profile)
+            if resources_safe_for_launch() or state[pending_profile].get("hwnd") is not None:
+                inspect_profile_once(pending_profile, profile_index, state, initial_pass=True)
+        else:
+            # The first pass is complete. Only profiles with a saved reset time
+            # may reopen; never cycle back through clear profiles from the start.
+            due = due_reset_profiles(state, plist, running_profile_names(), datetime.now())
+            if due:
+                profile, profile_index = due[0]
+                if resources_safe_for_launch() or state[profile].get("hwnd") is not None:
+                    inspect_profile_once(profile, profile_index, state, initial_pass=False)
 
-        free_slots = MAX_CONCURRENT_PROFILES - open_window_count(state)
-        if free_slots > 0:
-            now = datetime.now()
-            due = due_profiles(state, plist, running_profile_names(), now)
-            allowed = set(eligible_profiles(plist, completed, BATCH_SIZE))
-            due = [(p, i) for p, i in due if p in allowed]
-            if due and resources_safe_for_launch():
-                failed = launch_batch(due[:min(free_slots, BATCH_SIZE)], state)
-
-                # One bounded retry for profiles that failed in this batch.
-                if failed:
-                    log(f"End-of-pass retry: {len(failed)} profile(s) failed earlier; retrying once where resources allow.")
-                    time.sleep(END_PASS_RETRY_DELAY_SECONDS)
-                    running_profiles = running_profile_names()
-                    retry = [(p, i) for p, i in failed
-                             if state[p]["hwnd"] is None and p not in running_profiles]
-                    retry_slots = MAX_CONCURRENT_PROFILES - open_window_count(state)
-                    if retry and retry_slots > 0:
-                        if resources_safe_for_launch():
-                            launch_batch(retry[:retry_slots], state)
-                        else:
-                            log("End-of-pass retry deferred because system load is high; scheduled backoff remains active.")
+        pass_seconds = time.time() - pass_started
 
         if time.time() - last_heartbeat >= HEARTBEAT_SECONDS:
             last_heartbeat = time.time()
-            unverified = sum(1 for s in state.values()
-                             if s["hwnd"] is not None and s.get("unverified_since") is not None)
-            waiting = sum(1 for s in state.values()
-                          if s["hwnd"] is None and s["reopen_at"] is not None)
-            log(f"Heartbeat: open={open_window_count(state)} (unverified={unverified}), "
-                f"waiting for reset={waiting}, last scan pass={pass_seconds:.1f}s.")
+            inspected = sum(1 for p in plist if state[p].get("batch_complete", False))
+            waiting = sum(1 for p in plist if state[p]["hwnd"] is None and state[p]["reopen_at"] is not None)
+            log(f"Heartbeat: inspected={inspected}/{len(plist)}, open={open_window_count(state)}, "
+                f"waiting for reset={waiting}, last inspection={pass_seconds:.1f}s.")
 
-        print(f"\r  Last check: {datetime.now():%H:%M:%S}  open={open_window_count(state)}  scan={pass_seconds:.1f}s   ",
-              end="", flush=True)
+        print(f"\r  Last check: {datetime.now():%H:%M:%S}  inspected="
+              f"{sum(1 for p in plist if state[p].get('batch_complete', False))}/{len(plist)}  "
+              f"open={open_window_count(state)}   ", end="", flush=True)
         time.sleep(CHECK_INTERVAL_SECONDS)
 except KeyboardInterrupt:
     log("Session stopped by user (Ctrl+C).")
