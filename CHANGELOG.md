@@ -2,6 +2,22 @@
 
 All notable repository changes are recorded here. Dates use ISO format (YYYY-MM-DD).
 
+## 1.0.9 — 2026-12-18
+
+### Changed
+- Replaces seven-profile completion-gated batches with strict one-at-a-time profile processing.
+- Opens or attaches to one profile, waits for its page to become readable and stable, inspects it, and only then advances to the next profile.
+- Processes every detected profile in stable order without a seven-window cap or a fixed 35-profile cap.
+- Leaves profiles with no detected limit open; normally closes limited profiles and persists their individual reset times.
+- Persists completion of each profile's one-time initial inspection, including clear profiles, so restarting the Toolkit does not restart the initial pass from profile one.
+- After the initial pass, only profiles with saved reset times may be reopened; clear profiles are not automatically cycled or relaunched.
+- Keeps unreadable pages unverified and blocks progression to the next profile until the current profile can be read.
+
+### Notes
+- Existing `batch_complete` state is retained for compatibility and now represents completion of the one-time initial inspection.
+- Reset-time reopens remain individual and do not restart the initial profile pass.
+- Windows end-to-end validation with real Chrome profiles and UI Automation is still required.
+
 ## 1.0.8 — 2026-12-18
 
 ### Changed

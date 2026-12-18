@@ -1,42 +1,42 @@
-# Seven-Profile Batch Scheduling
+# Sequential Profile Inspection
 
 ## Overview
 
-The main monitor processes the detected Chrome profile list in its existing stable order: Default first (when present), followed by numbered Profile N folders in numeric order. It divides that list into groups of seven; the final group may contain fewer than seven profiles.
+The monitor processes every detected Chrome profile in its stable order: Default first (when present), followed by numbered Profile N folders in numeric order. There is no fixed maximum profile count and no seven-window concurrency cap.
 
-MAX_CONCURRENT_PROFILES and BATCH_SIZE are both set to 7. The window cap is checked against actual target-Chrome top-level windows before each launch.
+## One-time initial pass
 
-## Completion gate
+For each profile, the monitor:
 
-A profile completes its first pass through its batch only after a usage-limit message is detected and its Chrome window closes successfully. The completion marker is saved in profile_state.json.
+1. Opens that profile (or attaches to its already-open, confidently identified window).
+2. Waits for the page to become readable and its content to stabilize.
+3. Checks the page for a usage-limit message.
+4. Only after that inspection is verified does it proceed to the next profile.
 
-The next group is not eligible to start until every profile in the current group has completed. A failed launch, an unreadable page, a missing limit message, or a window that refuses a normal close does not mark that profile complete. In those cases, later groups remain queued. The monitor continues scanning open windows and retrying eligible launches according to the existing backoff rules.
+Only one new profile is launched for inspection at a time. If the current page cannot be read, that profile remains open and is retried; the monitor does not move on and does not treat an unreadable page as clear.
 
-This means a profile that remains clear and open for a long time can hold the batch gate. This is intentional: the toolkit does not assume that a profile has finished its work merely because its window opened.
+A profile with no detected limit remains open. A profile with a detected limit is asked to close through the normal Windows WM_CLOSE message. Its reset time is persisted after the close succeeds. The monitor does not force-kill Chrome.
+
+## No restart from the first profile
+
+The completion marker is persisted for every inspected profile, whether clear or limited. After the final detected profile is inspected, the initial pass stays complete and does not start over at profile one.
+
+The existing state field name `batch_complete` is retained for compatibility. It now means that the profile's one-time initial inspection has completed; it no longer represents a seven-profile batch.
 
 ## Reset-time reopens
 
-When a profile in a completed group reaches its saved reset time, it becomes eligible for an individual reopen attempt. Reopening an earlier completed profile does not reset its completion marker and does not move the active batch backward. All launches, including reset-time reopens, remain subject to the seven-window cap.
+Only profiles with a saved `reopen_at` time are eligible for a later reopen. When a saved reset time becomes due, the monitor opens and inspects that profile individually. A profile that is still limited is normally closed again and receives its next saved reset time. A profile that is clear remains open. These individual reset attempts never restart the initial pass.
 
 ## Restart compatibility
 
-The batch_complete flag is persisted with each profile's schedule. On startup, it is restored along with reopen_at and backoff_until.
+Saved `reopen_at`, `backoff_until`, and `batch_complete` values continue to be restored. Older state records with a pending `reopen_at` are treated as already having completed their initial inspection. Older records without either marker remain eligible for the one-time initial pass.
 
-For older state files that do not contain batch_complete, a profile with a non-null reopen_at is inferred to have completed its first pass because that record represents a previously detected limit and scheduled close. Other legacy records default to incomplete. The state backup/recovery validation accepts only boolean values for the new field.
+## Logs and validation
 
-## Logs and diagnostics
-
-- batch_activated records the newly active group number, group size, and completed count.
-- batch_completed records each group whose profiles have all completed their first pass.
-- all_batches_complete records that every profile has completed its initial pass; only due reset-time reopens remain.
-- Human-readable logs report the active group and its progress.
-
-## Tests and limitations
-
-Run all platform-independent tests with:
+Logs report profile-by-profile opening, page verification, limit detection, normal closure, and reset-time scheduling. Run platform-independent tests with:
 
 ~~~text
 py -m unittest discover -s tests -v
 ~~~
 
-These tests verify grouping, the completion gate, protection against skipping an incomplete profile, eligibility of earlier reset-time reopens, and a shorter final group. They do not replace a Windows test with real Chrome windows and the actual Claude UI. Verify the seven-window cap, sequential group progression, persisted progress after restarting the monitor, and scheduled reset-time reopens on the target PC.
+These tests do not replace Windows end-to-end testing with real Chrome windows and the live website. Verify that only one profile is launched at a time, an unreadable page blocks progression, clear profiles remain open, limited profiles close normally, every detected profile is inspected once, and the initial pass does not restart after a Toolkit restart.
