@@ -1,6 +1,6 @@
 # Chrome Opener Toolkit
 
-**Current documented version:** 1.0.8  
+**Current documented version:** 1.0.9  
 **Platform:** Windows 10/11  
 **Primary browser:** Google Chrome  
 **Status:** Active development; Windows end-to-end validation is still required.
@@ -15,7 +15,7 @@ Chrome Opener Toolkit opens and monitors selected Chrome profiles, detects known
 - [Profile Identity Protection](docs/PROFILE_IDENTITY.md) — stable window identity and legacy-tag compatibility.
 - [Duplicate Profile Protection](docs/DUPLICATE_PROFILE_PROTECTION.md) — detects existing profile windows and coordinates concurrent launches.
 - [State Backup and Recovery](docs/STATE_BACKUP_RECOVERY.md) — validates saved schedules and falls back to the last-known-good backup.
-- [Seven-Profile Batch Scheduling](docs/BATCH_SCHEDULING.md) — ordered groups, completion gating, restart persistence, and reset-time reopens.
+- [Sequential Profile Inspection](docs/BATCH_SCHEDULING.md) — one-at-a-time inspection, one-time pass persistence, and reset-time reopens.
 - [Limit Detection and Reset-Time Parsing](docs/LIMIT_DETECTION.md) — supported message patterns, date/time handling, safeguards, and known limitations.
 - [Shutdown and Temporary-File Cleanup](docs/SHUTDOWN_AND_CLEANUP.md) — exact cleanup scope and shutdown behavior.
 - [Diagnostics Guide](Diagnostics/README_BN.txt) — diagnostic events, reports, privacy, and support bundle.
@@ -66,10 +66,10 @@ py -m pip install psutil uiautomation
 1. Download or clone the repository to a normal local folder.
 2. Install the Python packages listed above.
 3. Close existing Chrome windows with Chrome_Opener_Close_All.bat before starting a fresh monitoring session. This allows the Chrome accessibility/rendering launch flags to take effect.
-4. Run Chrome_Opener.bat.
-5. Review activity_log.txt for profile activity, detected limit messages, and reopen schedules.
-6. To close Chrome normally, run Chrome_Opener_Close_All.bat.
-7. To clean eligible temporary files and request shutdown, run Chrome_Opener_Shut_Down.bat.
+4. Run `py Chrome_Opener.py`.
+5. Review activity_log.txt for sequential profile inspection, detected limit messages, and reopen schedules.
+6. To close Chrome normally, run `py Chrome_Opener_Close_All.py`.
+7. To clean eligible temporary files and request shutdown, run `py Chrome_Opener_Shut_Down.py`.
 
 Do not run multiple copies of the monitor at the same time unless the scripts have explicitly been designed and tested for that configuration.
 
@@ -85,7 +85,7 @@ Do not run multiple copies of the monitor at the same time unless the scripts ha
 
 ## Testing Status
 
-Focused profile-identity, duplicate-profile, state-recovery, and seven-profile batch-scheduler unit tests are included under tests/ and can be run with:
+Focused profile-identity, duplicate-profile, and state-recovery unit tests are included under tests/ and can be run with:
 
 ~~~text
 py -m unittest discover -s tests -v
