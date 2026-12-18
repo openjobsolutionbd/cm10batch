@@ -1,6 +1,6 @@
 # Chrome Opener Toolkit
 
-**Current documented version:** 1.0.9  
+**Current documented version:** 1.0.10  
 **Platform:** Windows 10/11  
 **Primary browser:** Google Chrome  
 **Status:** Active development; Windows end-to-end validation is still required.
@@ -16,6 +16,7 @@ Chrome Opener Toolkit opens and monitors selected Chrome profiles, detects known
 - [Duplicate Profile Protection](docs/DUPLICATE_PROFILE_PROTECTION.md) — detects existing profile windows and coordinates concurrent launches.
 - [State Backup and Recovery](docs/STATE_BACKUP_RECOVERY.md) — validates saved schedules and falls back to the last-known-good backup.
 - [Sequential Profile Inspection](docs/BATCH_SCHEDULING.md) — one-at-a-time inspection, one-time pass persistence, and reset-time reopens.
+- [Continue / Try Again Detection](docs/CONTINUE_TRY_AGAIN_DETECTION.md) — one-time chat-list scanning, contextual action matching, safe clicks, and persisted progress.
 - [Limit Detection and Reset-Time Parsing](docs/LIMIT_DETECTION.md) — supported message patterns, date/time handling, safeguards, and known limitations.
 - [Shutdown and Temporary-File Cleanup](docs/SHUTDOWN_AND_CLEANUP.md) — exact cleanup scope and shutdown behavior.
 - [Diagnostics Guide](Diagnostics/README_BN.txt) — diagnostic events, reports, privacy, and support bundle.
@@ -33,6 +34,8 @@ Some older documentation filenames retain the _BN suffix for compatibility, but 
 | tests/test_profile_identity.py | Unit tests for profile identity resolution and legacy compatibility. |
 | duplicate_profile_guard.py | Cross-process per-profile launch lock and running-profile detection helpers. |
 | state_recovery.py | Validates persisted state and safely recovers from the backup file. |
+| chat_action_rules.py | Platform-independent contextual matching rules for Continue / Try again controls. |
+| tests/test_chat_action_rules.py | Unit tests for exact labels, context, control type, and page geometry. |
 | tests/test_duplicate_profile_guard.py | Unit tests for duplicate profile launch protection. |
 | tests/test_state_recovery.py | Unit tests for state validation, backup fallback, and preservation. |
 | Chrome_Opener.bat | Windows launcher for the main Python script. |
@@ -83,12 +86,12 @@ Do not run multiple copies of the monitor at the same time unless the scripts ha
 
 ## Testing Status
 
-Focused profile-identity, duplicate-profile, and state-recovery unit tests are included under tests/ and can be run with:
+Focused profile-identity, duplicate-profile, state-recovery, and Continue / Try again rule unit tests are included under tests/ and can be run with:
 
 ~~~text
 py -m unittest discover -s tests -v
 ~~~
 
-This does not replace a Windows integration test. Confirm on the target PC that a window remains associated with the same Chrome profile after restarting the monitor, profile-list ordering changes do not misidentify it, and a deliberately corrupted primary state file recovers from a valid .bak file.
+This does not replace a Windows integration test. Confirm on the target PC that a window remains associated with the same Chrome profile after restarting the monitor, profile-list ordering changes do not misidentify it, a deliberately corrupted primary state file recovers from a valid .bak file, and Claude's current chat-list/accessibility layout exposes the expected Continue / Try again controls.
 
 The repository also requires Windows testing for Chrome UI Automation, page detection, reset-time scheduling, safe cleanup, and graceful shutdown. Always save work before testing shutdown.
