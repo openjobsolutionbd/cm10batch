@@ -2,20 +2,20 @@
 
 All notable repository changes are recorded here. Dates use ISO format (YYYY-MM-DD).
 
-## 1.0.7 — 2026-12-18
+## 1.0.8 — 2026-12-18
 
-### Added
-- Validates the complete persisted profile-state document before restoring schedules.
-- Falls back to profile_state.json.bak when the primary state file is missing, unreadable, corrupt, or invalid.
-- Preserves both state files when neither can be recovered; no corrupt file is deleted or overwritten during recovery.
-- Prevents an invalid primary state file from replacing a last-known-good backup during the next save.
-- Adds diagnostics for backup recovery, recovery failure, and backup preservation.
-- Adds platform-independent automated tests for primary preference, backup fallback, schema validation, and file preservation.
+### Changed
+- Limits the active Chrome window count to seven.
+- Processes profiles in stable, ordered groups of seven (the final group may contain fewer).
+- Does not activate the next group until every profile in the current group has reached a detected limit and its window has closed successfully.
+- Persists per-profile batch completion so progress survives Toolkit restarts.
+- Keeps completed earlier groups eligible for their individually scheduled reset-time reopen attempts, subject to the seven-window cap.
+- Adds batch activation and completion diagnostics plus platform-independent scheduler tests.
 
-### Notes
-- Existing valid primary state remains authoritative.
-- Existing legacy state records without optional fields remain valid and retain their defaults.
-- Reset-time calculation, launch scheduling rules, batch size, page detection, and Chrome close behavior are unchanged.
+### Compatibility and behavior
+- Legacy saved profiles with a pending reopen_at are treated as having completed their first run.
+- A profile whose launch fails, whose limit is not detected, or whose window cannot be closed does not complete its batch; later groups remain queued.
+- This release does not change limit detection, reset-time calculation, or normal Chrome close behavior.
 - Windows end-to-end validation is still required.
 
 ## 1.0.6 — 2026-12-18
