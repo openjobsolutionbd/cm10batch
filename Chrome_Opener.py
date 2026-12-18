@@ -18,6 +18,7 @@ from profile_identity import (
 )
 from duplicate_profile_guard import ProfileLaunchLock, running_profile_folders
 from state_recovery import read_state_with_backup, is_valid_state_file
+from chat_action_rules import select_action_candidate
 
 try:
     import psutil
@@ -79,6 +80,27 @@ CHROME_EXTRA_FLAGS = [
 
 # Unreadable pages are rechecked without changing window focus or z-order.
 HEARTBEAT_SECONDS = 300         # status line in the log this often
+
+# Continue / Try again chat scan: one resumable scan per profile.
+CHAT_SCAN_RETRY_INTERVAL_SECONDS = 900
+CHAT_LIST_URL = "https://claude.ai/chats"
+CHAT_SCAN_MAX_ITEMS = 1000
+CHAT_LIST_IDLE_PAGES = 3
+CHAT_LIST_SCROLL_WAIT_SECONDS = 1.0
+CHAT_LIST_LOAD_TIMEOUT_SECONDS = 180
+CHAT_PAGE_LOAD_SECONDS = 180
+CHAT_LOAD_POLL_SECONDS = 0.8
+CHAT_STABLE_READS_REQUIRED = 4
+CHAT_ACTION_SETTLE_SECONDS = 1.5
+CHAT_CONTINUE_CONTEXTS = (
+    "paused when your free usage ran out",
+    "continue to pick up where claude stopped",
+)
+CHAT_ERROR_CONTEXTS = (
+    "something went wrong", "there was an error", "an error occurred",
+    "error generating", "network error", "request failed", "unable to",
+    "could not", "couldn't", "failed to",
+)
 
 # A scan only counts as "page was read" if enough text was found INSIDE the web
 # page (the UI Automation Document node). If Chrome's page is frozen/empty or
@@ -363,7 +385,9 @@ def load_state(plist):
     present. hwnd is never restored here -- reconnect_existing_windows()
     handles finding still-open windows separately."""
     state = {p: {"hwnd": None, "reopen_at": None, "fail_count": 0, "backoff_until": None,
-                 "batch_complete": False, "unverified_since": None} for p in plist}
+                 "batch_complete": False, "unverified_since": None,
+                 "next_chat_scan_at": None, "chat_scan_completed": False,
+                 "chat_scan_seen": set(), "chat_action_clicked": set()} for p in plist}
     backup_file = STATE_FILE.with_suffix(STATE_FILE.suffix + ".bak")
     saved, source, primary_error, backup_error = read_state_with_backup(STATE_FILE, backup_file)
     if source == "backup":
@@ -393,6 +417,13 @@ def load_state(plist):
         state[profile]["fail_count"] = info.get("fail_count", 0)
         # Legacy pending-reset records have already completed their first run.
         state[profile]["batch_complete"] = info.get("batch_complete", bool(info.get("reopen_at")))
+        state[profile]["chat_scan_completed"] = bool(info.get("chat_scan_completed", False))
+        seen = info.get("chat_scan_seen", [])
+        clicked = info.get("chat_action_clicked", [])
+        state[profile]["chat_scan_seen"] = set(x for x in seen if isinstance(x, str)) if isinstance(seen, list) else set()
+        state[profile]["chat_action_clicked"] = set(x for x in clicked if isinstance(x, str)) if isinstance(clicked, list) else set()
+        if info.get("next_chat_scan_at"):
+            state[profile]["next_chat_scan_at"] = datetime.fromisoformat(info["next_chat_scan_at"])
     if restored:
         source_name = STATE_FILE.name if source == "primary" else backup_file.name
         log(f"Restored {restored} pending reopen schedule(s) from {source_name}.")
@@ -409,6 +440,10 @@ def save_state(state):
                 "backoff_until": info["backoff_until"].isoformat() if info["backoff_until"] else None,
                 "fail_count": info["fail_count"],
                 "batch_complete": bool(info.get("batch_complete", False)),
+                "next_chat_scan_at": info["next_chat_scan_at"].isoformat() if info.get("next_chat_scan_at") else None,
+                "chat_scan_completed": bool(info.get("chat_scan_completed", False)),
+                "chat_scan_seen": sorted(info.get("chat_scan_seen", set())),
+                "chat_action_clicked": sorted(info.get("chat_action_clicked", set()))[-300:],
             }
             for profile, info in state.items()
         }
@@ -1246,8 +1281,480 @@ def inspect_profile_once(profile, index, state, initial_pass):
     record_launch_success(profile, info, hwnd, hit, state, readable=True)
     if hit:
         return "limited"
+
+    if not info.get("chat_scan_completed"):
+        completed = scan_chats_for_profile(profile, hwnd, info)
+        info["chat_scan_completed"] = bool(completed)
+        info["next_chat_scan_at"] = (
+            None if completed else datetime.now() + timedelta(seconds=CHAT_SCAN_RETRY_INTERVAL_SECONDS)
+        )
+        save_state(state)
     return "clear"
 
+
+# ---------- Claude chat-list Continue / Try again helper ----------
+
+def _control_name(control):
+    try:
+        return (control.Name or "").strip()
+    except Exception:
+        return ""
+
+
+def _control_type(control):
+    try:
+        return str(control.ControlTypeName or "")
+    except Exception:
+        return ""
+
+
+def _control_rect(control):
+    try:
+        rect = control.BoundingRectangle
+        return (int(rect.left), int(rect.top), int(rect.right), int(rect.bottom))
+    except Exception:
+        return None
+
+
+def _rect_center(rect):
+    return ((rect[0] + rect[2]) // 2, (rect[1] + rect[3]) // 2)
+
+
+def _window_caption(hwnd):
+    try:
+        buf = ctypes.create_unicode_buffer(512)
+        user32.GetWindowTextW(hwnd, buf, len(buf))
+        return buf.value
+    except Exception:
+        return ""
+
+
+def _walk_window(hwnd):
+    try:
+        root = auto.ControlFromHandle(hwnd)
+        if root is None:
+            return root, []
+        return root, list(auto.WalkControl(root, includeTop=True, maxDepth=MAX_TREE_DEPTH))
+    except Exception:
+        return None, []
+
+
+
+def _chrome_tab_count(hwnd):
+    _root, walked = _walk_window(hwnd)
+    count = sum(1 for control, _depth in walked if _control_type(control) == "TabItemControl")
+    return count if count > 0 else None
+
+
+def _wait_for_new_scan_tab(hwnd, old_caption, old_tab_count, timeout=30):
+    deadline = time.time() + timeout
+    while time.time() < deadline and user32.IsWindow(hwnd):
+        caption = _window_caption(hwnd).casefold()
+        tab_count = _chrome_tab_count(hwnd)
+        if old_tab_count is not None and tab_count is not None and tab_count > old_tab_count:
+            return True
+        if caption != old_caption.casefold() and ("recents" in caption or "chats" in caption):
+            return True
+        time.sleep(0.25)
+    return False
+
+def _wait_for_stable_window_content(hwnd, ready_check, timeout, stable_reads_required=None):
+    """Wait until a ready page exposes an unchanged UIA tree for several polls.
+
+    UI Automation does not expose a dependable Chrome document.readyState, so
+    this waits for the expected page controls and for the visible accessibility
+    tree to stop changing. This gives slow connections time to finish rendering
+    instead of relying on a short fixed sleep.
+    """
+    required = stable_reads_required or CHAT_STABLE_READS_REQUIRED
+    deadline = time.time() + timeout
+    previous_signature = None
+    stable_reads = 0
+    last_progress_log = time.time()
+    while time.time() < deadline and user32.IsWindow(hwnd):
+        root, walked = _walk_window(hwnd)
+        if root is None or not walked:
+            stable_reads = 0
+            previous_signature = None
+            time.sleep(CHAT_LOAD_POLL_SECONDS)
+            continue
+        named_controls = [
+            (_control_type(control), _control_name(control))
+            for control, _depth in walked
+            if _control_name(control)
+        ]
+        signature = tuple(named_controls)
+        names = [name.casefold() for _kind, name in named_controls]
+        busy = any(
+            marker in name
+            for name in names
+            for marker in ("loading conversation", "loading chats", "loading...", "loading…", "connecting...")
+        )
+        ready = bool(ready_check(root, walked, names)) and len(named_controls) >= 3 and not busy
+        if ready and signature == previous_signature:
+            stable_reads += 1
+        else:
+            stable_reads = 0
+        previous_signature = signature
+        if stable_reads >= required:
+            return True
+        if time.time() - last_progress_log >= 30:
+            log("Still waiting for Claude's page to finish loading; the chat scan is paused until the window content is stable.")
+            last_progress_log = time.time()
+        time.sleep(CHAT_LOAD_POLL_SECONDS)
+    return False
+
+
+def _wait_for_chat_list(hwnd, timeout=CHAT_LIST_LOAD_TIMEOUT_SECONDS, stable_reads_required=None):
+    def list_ready(root, walked, names):
+        caption = _window_caption(hwnd).casefold()
+        root_rect = _control_rect(root)
+        pane_left = root_rect[0] + int((root_rect[2] - root_rect[0]) * 0.19) if root_rect else 0
+        main_heading = False
+        if root_rect:
+            for control, _depth in walked:
+                if _control_name(control).casefold() == "chats and tasks":
+                    rect = _control_rect(control)
+                    if rect and rect[0] >= pane_left and rect[1] <= root_rect[1] + 170:
+                        main_heading = True
+                        break
+        page_identified = bool("recents" in caption or "chats - claude" in caption
+                               or "chats and tasks - claude" in caption or main_heading)
+        # Do not call a heading-only/skeleton page fully loaded. Require at
+        # least one visible main-pane chat row or an explicit empty-state label.
+        empty_state = any(
+            marker in name
+            for name in names
+            for marker in ("no chats", "no conversations", "no results")
+        )
+        has_chat_rows = bool(_chat_entry_controls(hwnd)) if page_identified else False
+        return page_identified and (has_chat_rows or empty_state)
+
+    return _wait_for_stable_window_content(
+        hwnd, list_ready, timeout, stable_reads_required=stable_reads_required
+    )
+
+
+def _wait_for_chat_page(hwnd, timeout=CHAT_PAGE_LOAD_SECONDS):
+    def conversation_ready(_root, _walked, names):
+        joined = " ".join(names)
+        has_composer = any(("write a message" in name) or ("message claude" in name) for name in names)
+        has_paused_banner = any("paused when your free usage ran out" in name for name in names)
+        has_limit_modal = text_has_limit_phrase(joined)
+        # Do not accept the chat title alone: it can remain visible in the
+        # sidebar/tab while the actual conversation is still loading.
+        return has_composer or has_paused_banner or has_limit_modal
+
+    return _wait_for_stable_window_content(hwnd, conversation_ready, timeout)
+
+
+def _click_control(control):
+    try:
+        if hasattr(control, "IsEnabled") and not control.IsEnabled:
+            return False
+    except Exception:
+        pass
+    try:
+        control.Click(waitTime=0.12)
+        return True
+    except TypeError:
+        try:
+            control.Click()
+            return True
+        except Exception:
+            return False
+    except Exception:
+        return False
+
+
+def _find_sidebar_view_all(hwnd):
+    root, walked = _walk_window(hwnd)
+    root_rect = _control_rect(root) if root is not None else None
+    if not root_rect:
+        return None
+    left_limit = root_rect[0] + int((root_rect[2] - root_rect[0]) * 0.22)
+    matches = []
+    for control, _depth in walked:
+        if _control_name(control).casefold() != "view all":
+            continue
+        rect = _control_rect(control)
+        if rect and rect[0] < left_limit:
+            matches.append((rect[1], control))
+    return min(matches, key=lambda item: item[0])[1] if matches else None
+
+
+def _chat_entry_controls(hwnd):
+    """Return visible chat titles in the main /chats pane, not sidebar items."""
+    root, walked = _walk_window(hwnd)
+    root_rect = _control_rect(root) if root is not None else None
+    if not root_rect:
+        return []
+    left, top, right, bottom = root_rect
+    pane_left = left + int((right - left) * 0.19)
+    list_top = top + 105
+    list_bottom = bottom - 45
+    ignore = {
+        "chats and tasks", "select", "new", "search", "view all", "pinned",
+        "chats and tasks", "projects", "artifacts", "code", "plugins",
+        "new chat", "recents", "share", "settings",
+    }
+    # Prefer an actionable row control over a duplicate nested text control.
+    priority = {"ListItemControl": 0, "HyperlinkControl": 1, "ButtonControl": 2,
+                "CustomControl": 3, "TextControl": 4}
+    found = {}
+    for control, _depth in walked:
+        name = _control_name(control)
+        if not name or name.casefold() in ignore or len(name) > 180:
+            continue
+        rect = _control_rect(control)
+        if not rect:
+            continue
+        if rect[0] < pane_left or rect[1] < list_top or rect[1] > list_bottom:
+            continue
+        if re.fullmatch(r"\d+\s+(seconds?|minutes?|hours?|days?|weeks?|months?)\s+ago", name.casefold()):
+            continue
+        ctype = _control_type(control)
+        if ctype not in priority:
+            continue
+        old = found.get(name)
+        rank = priority[ctype]
+        if old is None or rank < old[0]:
+            found[name] = (rank, rect[1], control)
+    return [(name, item[2]) for name, item in sorted(found.items(), key=lambda kv: (kv[1][1], kv[0].casefold()))]
+
+
+def _find_chat_row(hwnd, title):
+    for name, control in _chat_entry_controls(hwnd):
+        if name == title:
+            return control
+    return None
+
+
+def _find_chat_action(hwnd):
+    """Find a narrowly qualified in-chat Continue or Try again control."""
+    root, walked = _walk_window(hwnd)
+    root_rect = _control_rect(root) if root is not None else None
+    if not root_rect:
+        return None
+    pane_left = root_rect[0] + int((root_rect[2] - root_rect[0]) * 0.18)
+    main_top = root_rect[1] + 105
+    contexts = []
+    candidates = []
+    for index, (control, _depth) in enumerate(walked):
+        name = _control_name(control)
+        if not name:
+            continue
+        normalized = name.casefold()
+        rect = _control_rect(control)
+        if any(phrase in normalized for phrase in CHAT_CONTINUE_CONTEXTS):
+            contexts.append(("continue", index, rect))
+        elif any(phrase in normalized for phrase in CHAT_ERROR_CONTEXTS):
+            contexts.append(("error", index, rect))
+        candidates.append((name, index, rect, _control_type(control), control))
+    return select_action_candidate(candidates, contexts, pane_left, main_top)
+
+
+def _return_to_chat_list(hwnd):
+    view_all = _find_sidebar_view_all(hwnd)
+    if view_all is not None and _click_control(view_all):
+        return _wait_for_chat_list(hwnd, timeout=CHAT_LIST_LOAD_TIMEOUT_SECONDS)
+    # Fallback follows the browser's own history, like the manual workflow.
+    try:
+        root = auto.ControlFromHandle(hwnd)
+        root.SetActive()
+        root.SendKeys("{Alt}{Left}", waitTime=0.15)
+        return _wait_for_chat_list(hwnd, timeout=CHAT_LIST_LOAD_TIMEOUT_SECONDS)
+    except Exception:
+        return False
+
+
+def scan_chats_for_profile(profile, hwnd, info):
+    """Scan each chat once, persisting completed chat titles across retries."""
+    if not user32.IsWindow(hwnd):
+        return False
+    original_foreground = user32.GetForegroundWindow()
+    clicked_count = 0
+    inspected_this_run = 0
+    seen_titles = set(info.get("chat_scan_seen", set()))
+    failed_titles = set()
+    idle_pages = 0
+    tab_open_requested = False
+    tab_confirmed = False
+    using_existing_list = False
+    original_tab_caption = ""
+    completed = False
+    try:
+        user32.SetForegroundWindow(hwnd)
+        time.sleep(0.15)
+        # Inspect the current conversation before visiting the chat list.
+        # Use a stable synthetic key so an incomplete scan cannot click the same
+        # still-visible action again after a restart/retry.
+        current_action = _find_chat_action(hwnd)
+        current_action_key = "__current_page__"
+        current_clicked = info.setdefault("chat_action_clicked", set())
+        if current_action is not None:
+            current_label, current_button = current_action
+            if current_action_key not in current_clicked:
+                diagnostic_event("chat_action_detected", profile=profile, chat="current_page",
+                                 action=current_label)
+                if _click_control(current_button):
+                    time.sleep(CHAT_ACTION_SETTLE_SECONDS)
+                    still_present = _find_chat_action(hwnd)
+                    current_clicked.add(current_action_key)
+                    if still_present is None:
+                        log(f"[{profile}] [current page] clicked and verified {current_label}.")
+                        diagnostic_event("chat_action_click_verified", profile=profile,
+                                         chat="current_page", action=current_label)
+                    else:
+                        log(f"[{profile}] [current page] clicked {current_label}, but it remains visible; suppressing repeat clicks.")
+                        diagnostic_event("chat_action_click_unverified", profile=profile,
+                                         chat="current_page", action=current_label)
+                else:
+                    log(f"[{profile}] [current page] found {current_label}, but UI Automation could not click it.")
+                    diagnostic_event("chat_action_click_failed", profile=profile,
+                                     chat="current_page", action=current_label)
+            else:
+                log(f"[{profile}] [current page] {current_label} was already clicked; skipped.")
+        else:
+            current_clicked.discard(current_action_key)
+
+        # Give a current /chats tab a short chance to stabilize before creating
+        # a temporary tab. If it is still loading, the dedicated tab gets the
+        # full load timeout below.
+        using_existing_list = _wait_for_chat_list(hwnd, timeout=6, stable_reads_required=2)
+        if not using_existing_list:
+            old_caption = _window_caption(hwnd)
+            original_tab_caption = old_caption
+            old_tab_count = _chrome_tab_count(hwnd)
+            subprocess.Popen(
+                [str(CHROME), f"--profile-directory={profile}", "--new-tab", CHAT_LIST_URL],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+            tab_open_requested = True
+            if not _wait_for_new_scan_tab(hwnd, old_caption, old_tab_count, timeout=30):
+                log(f"[{profile}] chat scan paused: the temporary chat-list tab could not be confirmed; existing tabs left untouched.")
+                return False
+            tab_confirmed = True
+            user32.SetForegroundWindow(hwnd)
+        if not _wait_for_chat_list(hwnd, timeout=CHAT_LIST_LOAD_TIMEOUT_SECONDS):
+            log(f"[{profile}] chat scan paused: Claude's chat list did not become fully loaded/stable; it will retry later without reopening completed chats.")
+            return False
+
+        while inspected_this_run < CHAT_SCAN_MAX_ITEMS and idle_pages < CHAT_LIST_IDLE_PAGES:
+            entries = _chat_entry_controls(hwnd)
+            pending = [
+                (title, control) for title, control in entries
+                if title not in seen_titles and title not in failed_titles
+            ]
+            if not pending:
+                try:
+                    root = auto.ControlFromHandle(hwnd)
+                    root.SetActive()
+                    root.SendKeys("{PAGEDOWN}", waitTime=0.1)
+                except Exception:
+                    break
+                time.sleep(CHAT_LIST_SCROLL_WAIT_SECONDS)
+                newer = [
+                    title for title, _control in _chat_entry_controls(hwnd)
+                    if title not in seen_titles and title not in failed_titles
+                ]
+                if not newer:
+                    idle_pages += 1
+                else:
+                    idle_pages = 0
+                continue
+
+            idle_pages = 0
+            for title, _old_control in pending:
+                if inspected_this_run >= CHAT_SCAN_MAX_ITEMS:
+                    break
+                row = _find_chat_row(hwnd, title)
+                if row is None or not _click_control(row):
+                    failed_titles.add(title)
+                    log(f"[{profile}] chat scan: could not open chat '{title}'; it remains pending for a later retry.")
+                    continue
+
+                page_ready = _wait_for_chat_page(hwnd)
+                if not page_ready:
+                    failed_titles.add(title)
+                    log(f"[{profile}] chat scan: '{title}' did not finish loading within {CHAT_PAGE_LOAD_SECONDS}s; it remains pending and will not be counted as inspected.")
+                    if not _return_to_chat_list(hwnd):
+                        log(f"[{profile}] chat scan stopped: could not return to the chat list after a load timeout.")
+                        return False
+                    continue
+
+                action = _find_chat_action(hwnd)
+                clicked_titles = info.setdefault("chat_action_clicked", set())
+                if action is not None:
+                    label, button = action
+                    if title not in clicked_titles:
+                        diagnostic_event("chat_action_detected", profile=profile, chat=title, action=label)
+                        if _click_control(button):
+                            clicked_count += 1
+                            time.sleep(CHAT_ACTION_SETTLE_SECONDS)
+                            still_present = _find_chat_action(hwnd)
+                            clicked_titles.add(title)
+                            if still_present is None:
+                                log(f"[{profile}] [{title}] clicked and verified in-chat {label}.")
+                                diagnostic_event("chat_action_click_verified", profile=profile,
+                                                 chat=title, action=label)
+                            else:
+                                log(f"[{profile}] [{title}] clicked {label}, but the action remains visible; repeat clicks suppressed.")
+                                diagnostic_event("chat_action_click_unverified", profile=profile,
+                                                 chat=title, action=label)
+                        else:
+                            failed_titles.add(title)
+                            log(f"[{profile}] [{title}] found {label}, but the button could not be clicked; this chat remains pending.")
+                            diagnostic_event("chat_action_click_failed", profile=profile,
+                                             chat=title, action=label)
+                    else:
+                        log(f"[{profile}] [{title}] {label} is still present; already clicked earlier, skipped.")
+                elif title in clicked_titles:
+                    clicked_titles.discard(title)
+
+                # Persist this title only after its conversation reached a
+                # stable, readable state. A later retry will skip it entirely.
+                seen_titles.add(title)
+                info["chat_scan_seen"] = seen_titles
+                inspected_this_run += 1
+                save_state(state)
+
+                if not _return_to_chat_list(hwnd):
+                    log(f"[{profile}] chat scan stopped: could not return to the fully loaded chat list; remaining chats stay pending.")
+                    return False
+
+        info["chat_scan_seen"] = seen_titles
+        reached_cap = inspected_this_run >= CHAT_SCAN_MAX_ITEMS
+        completed = not failed_titles and not reached_cap and idle_pages >= CHAT_LIST_IDLE_PAGES
+        if completed:
+            log(f"[{profile}] one-time chat scan complete: inspected {len(seen_titles)} chat(s), clicked {clicked_count} Continue/Try again action(s). No more periodic rescans will occur for this profile.")
+        elif reached_cap:
+            log(f"[{profile}] chat scan paused at the {CHAT_SCAN_MAX_ITEMS}-chat safety cap; completed chats are saved and only remaining chats will be scanned on retry.")
+        elif failed_titles:
+            log(f"[{profile}] chat scan partially complete: {len(seen_titles)} chat(s) saved, {len(failed_titles)} chat(s) unresolved; only unresolved chats will be retried.")
+        else:
+            log(f"[{profile}] chat scan ended without confirming the end of the chat list; saved {len(seen_titles)} chats and will continue later.")
+        return completed
+    except Exception as exc:
+        log(f"[{profile}] chat scan error: {exc}")
+        return False
+    finally:
+        if tab_open_requested and tab_confirmed and user32.IsWindow(hwnd):
+            try:
+                current_caption = _window_caption(hwnd)
+                if (original_tab_caption
+                        and current_caption.casefold() != original_tab_caption.casefold()):
+                    user32.SetForegroundWindow(hwnd)
+                    root = auto.ControlFromHandle(hwnd)
+                    root.SetActive()
+                    root.SendKeys("{Ctrl}w", waitTime=0.15)
+                    time.sleep(0.25)
+            except Exception:
+                pass
+        if original_foreground and user32.IsWindow(original_foreground):
+            user32.SetForegroundWindow(original_foreground)
 
 # ================= main: one profile at a time, one initial pass =================
 
@@ -1309,6 +1816,23 @@ try:
                 profile_index = plist.index(unverified_profile)
                 inspect_profile_once(unverified_profile, profile_index, state, initial_pass=False)
             else:
+                pending_chat_scan = next(
+                    (p for p in plist
+                     if state[p].get("hwnd") is not None
+                     and user32.IsWindow(state[p]["hwnd"])
+                     and not state[p].get("chat_scan_completed", False)
+                     and state[p].get("next_chat_scan_at") is not None
+                     and datetime.now() >= state[p]["next_chat_scan_at"]),
+                    None
+                )
+                if pending_chat_scan is not None:
+                    scan_hwnd = state[pending_chat_scan]["hwnd"]
+                    completed = scan_chats_for_profile(pending_chat_scan, scan_hwnd, state[pending_chat_scan])
+                    state[pending_chat_scan]["chat_scan_completed"] = bool(completed)
+                    state[pending_chat_scan]["next_chat_scan_at"] = (
+                        None if completed else datetime.now() + timedelta(seconds=CHAT_SCAN_RETRY_INTERVAL_SECONDS)
+                    )
+                    save_state(state)
                 # Only profiles with a saved reset time may reopen; never cycle
                 # back through clear profiles from the start.
                 due = due_reset_profiles(state, plist, running_profile_names(), datetime.now())
