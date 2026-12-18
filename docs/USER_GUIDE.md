@@ -21,8 +21,9 @@ Keep the Python scripts, helper modules, tests, batch files, profile_state.json,
 1. Save any work in Chrome.
 2. Run Chrome_Opener_Close_All.bat to close existing windows of the target Chrome installation.
 3. Run Chrome_Opener.bat.
-4. Allow the monitor to open and track the configured profiles.
-5. Check activity_log.txt for profile activity, detected limit messages, and reopen schedules.
+4. Allow the monitor to open and track the configured profiles in ordered groups of seven. The next group waits until every profile in the current group has reached a detected limit and closed successfully.
+5. Previously completed groups remain eligible for their saved reset-time reopen attempts, while no more than seven target Chrome windows are intentionally kept open.
+6. Check activity_log.txt for batch activation, profile activity, detected limit messages, and reopen schedules.
 
 Closing existing Chrome windows before starting is recommended because Chrome may ignore new command-line flags when an existing Chrome process is already running.
 
