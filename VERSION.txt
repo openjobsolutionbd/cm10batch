@@ -1,6 +1,6 @@
 Chrome Opener Toolkit
-Version: 1.0.7
-Release: State backup and recovery
+Version: 1.0.8
+Release: Seven-profile completion-gated batches
 Release date: 2026-12-18
 
 This file identifies the documented toolkit version.
