@@ -14,28 +14,29 @@ If the py command is unavailable, install Python from the official Python distri
 
 ## 2. Keep the Toolkit Together
 
-Keep the Python scripts, helper modules, tests, batch files, profile_state.json, and activity_log.txt in the same toolkit folder. Do not move or delete the state and log files while the monitor is running.
+Keep the Python scripts, helper modules, tests, profile_state.json, and activity_log.txt in the same toolkit folder. Do not move or delete the state and log files while the monitor is running.
 
 ## 3. Start Monitoring
 
 1. Save any work in Chrome.
-2. Run Chrome_Opener_Close_All.bat to close existing windows of the target Chrome installation.
-3. Run Chrome_Opener.bat.
-4. Allow the monitor to open and track the configured profiles in ordered groups of seven. The next group waits until every profile in the current group has reached a detected limit and closed successfully.
-5. Previously completed groups remain eligible for their saved reset-time reopen attempts, while no more than seven target Chrome windows are intentionally kept open.
-6. Check activity_log.txt for batch activation, profile activity, detected limit messages, and reopen schedules.
+2. (Optional) Run `py Chrome_Opener_Close_All.py` to close existing windows of the target Chrome installation before a fresh start.
+3. Run `py Chrome_Opener.py`.
+4. The monitor opens one profile, waits for its page to become readable and stable, inspects it, and only then proceeds to the next profile. It processes every detected profile in order; there is no seven-window cap or fixed profile-count cap.
+5. A profile with no detected limit remains open. A limited profile is normally closed and its reset time is saved for a later individual reopen.
+6. After the last profile has been inspected, the initial pass does not restart from the first profile. Only profiles with saved reset times are eligible for later reopen attempts.
+7. Check activity_log.txt for sequential inspection, detected limit messages, and reopen schedules.
 
 Closing existing Chrome windows before starting is recommended because Chrome may ignore new command-line flags when an existing Chrome process is already running.
 
 ## 4. Close Chrome
 
-Run Chrome_Opener_Close_All.bat. The utility sends a normal close request to visible windows belonging to the target Chrome executable. It does not automatically answer save or confirmation dialogs.
+Run `py Chrome_Opener_Close_All.py`. The utility sends a normal close request to visible windows belonging to the target Chrome executable. It does not automatically answer save or confirmation dialogs.
 
 If a dialog remains, review it yourself and choose the appropriate action.
 
 ## 5. Clean Temporary Files and Shut Down
 
-Run Chrome_Opener_Shut_Down.bat only after saving your work.
+Run `py Chrome_Opener_Shut_Down.py` only after saving your work.
 
 The utility:
 - Requests normal closure of target Chrome windows.
@@ -49,7 +50,7 @@ It does not clean the entire PC. Read Shutdown and Temporary-File Cleanup for th
 
 - activity_log.txt: human-readable operational events.
 - Diagnostics/events.jsonl: structured diagnostic events.
-- Analyze_Diagnostics.bat: generates Diagnostics/diagnostics_report.txt.
+- Run `py Analyze_Diagnostics.py` to generate Diagnostics/diagnostics_report.txt.
 
 See the Diagnostics Guide in Diagnostics/README_BN.txt.
 
