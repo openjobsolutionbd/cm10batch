@@ -960,6 +960,16 @@ def make_window_full_size(hwnd):
         diagnostic_event("full_window_failed", hwnd=int(hwnd), error=repr(exc))
         return False
 
+def profile_has_live_window(profile):
+    """Check stable window tags and owning-process identity before launching."""
+    for hwnd in chrome_windows():
+        if get_profile_identity_for_window(hwnd, plist) == profile:
+            return True
+        if get_profile_directory_for_window(hwnd) == profile:
+            return True
+    return False
+
+
 def launch_profile(profile, index, restore_focus_to=None):
     """Launch only if no other instance is already opening/running this profile.
 
@@ -976,7 +986,7 @@ def launch_profile(profile, index, restore_focus_to=None):
     try:
         # Recheck after acquiring the lock; another process may have launched
         # this profile just before this instance obtained its turn.
-        if profile in running_profile_names():
+        if profile in running_profile_names() or profile_has_live_window(profile):
             diagnostic_event("duplicate_profile_launch_blocked", profile=profile,
                              reason="profile_already_running")
             log(f"[{profile}] launch skipped: this Chrome profile is already running.")
