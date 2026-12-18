@@ -1,6 +1,6 @@
 # Chrome Opener Toolkit
 
-**Current documented version:** 1.0.5  
+**Current documented version:** 1.0.7  
 **Platform:** Windows 10/11  
 **Primary browser:** Google Chrome  
 **Status:** Active development; Windows end-to-end validation is still required.
@@ -14,6 +14,7 @@ Chrome Opener Toolkit opens and monitors selected Chrome profiles, detects known
 - [User Guide](docs/USER_GUIDE.md) — installation, setup, normal operation, and troubleshooting.
 - [Profile Identity Protection](docs/PROFILE_IDENTITY.md) — stable window identity and legacy-tag compatibility.
 - [Duplicate Profile Protection](docs/DUPLICATE_PROFILE_PROTECTION.md) — detects existing profile windows and coordinates concurrent launches.
+- [State Backup and Recovery](docs/STATE_BACKUP_RECOVERY.md) — validates saved schedules and falls back to the last-known-good backup.
 - [Limit Detection and Reset-Time Parsing](docs/LIMIT_DETECTION.md) — supported message patterns, date/time handling, safeguards, and known limitations.
 - [Shutdown and Temporary-File Cleanup](docs/SHUTDOWN_AND_CLEANUP.md) — exact cleanup scope and shutdown behavior.
 - [Diagnostics Guide](Diagnostics/README_BN.txt) — diagnostic events, reports, privacy, and support bundle.
@@ -30,7 +31,9 @@ Some older documentation filenames retain the _BN suffix for compatibility, but 
 | profile_identity.py | Platform-independent stable profile identity and legacy-tag resolution helpers. |
 | tests/test_profile_identity.py | Unit tests for profile identity resolution and legacy compatibility. |
 | duplicate_profile_guard.py | Cross-process per-profile launch lock and running-profile detection helpers. |
+| state_recovery.py | Validates persisted state and safely recovers from the backup file. |
 | tests/test_duplicate_profile_guard.py | Unit tests for duplicate profile launch protection. |
+| tests/test_state_recovery.py | Unit tests for state validation, backup fallback, and preservation. |
 | Chrome_Opener.bat | Windows launcher for the main Python script. |
 | Chrome_Opener_Close_All.py | Requests normal closure of visible windows belonging to the selected Chrome installation. |
 | Chrome_Opener_Close_All.bat | Launcher for the close-all utility. |
@@ -79,12 +82,12 @@ Do not run multiple copies of the monitor at the same time unless the scripts ha
 
 ## Testing Status
 
-Focused profile-identity and duplicate-profile unit tests are included under tests/ and can be run with:
+Focused profile-identity, duplicate-profile, and state-recovery unit tests are included under tests/ and can be run with:
 
 ~~~text
 py -m unittest discover -s tests -v
 ~~~
 
-This does not replace a Windows integration test. Confirm on the target PC that a window remains associated with the same Chrome profile after restarting the monitor and that profile-list ordering changes do not misidentify it.
+This does not replace a Windows integration test. Confirm on the target PC that a window remains associated with the same Chrome profile after restarting the monitor, profile-list ordering changes do not misidentify it, and a deliberately corrupted primary state file recovers from a valid .bak file.
 
 The repository also requires Windows testing for Chrome UI Automation, page detection, reset-time scheduling, safe cleanup, and graceful shutdown. Always save work before testing shutdown.

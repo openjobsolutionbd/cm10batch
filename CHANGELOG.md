@@ -2,6 +2,22 @@
 
 All notable repository changes are recorded here. Dates use ISO format (YYYY-MM-DD).
 
+## 1.0.7 — 2026-12-18
+
+### Added
+- Validates the complete persisted profile-state document before restoring schedules.
+- Falls back to profile_state.json.bak when the primary state file is missing, unreadable, corrupt, or invalid.
+- Preserves both state files when neither can be recovered; no corrupt file is deleted or overwritten during recovery.
+- Prevents an invalid primary state file from replacing a last-known-good backup during the next save.
+- Adds diagnostics for backup recovery, recovery failure, and backup preservation.
+- Adds platform-independent automated tests for primary preference, backup fallback, schema validation, and file preservation.
+
+### Notes
+- Existing valid primary state remains authoritative.
+- Existing legacy state records without optional fields remain valid and retain their defaults.
+- Reset-time calculation, launch scheduling rules, batch size, page detection, and Chrome close behavior are unchanged.
+- Windows end-to-end validation is still required.
+
 ## 1.0.6 — 2026-12-18
 
 ### Added

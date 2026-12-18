@@ -17,6 +17,7 @@ from profile_identity import (
     resolve_profile_identity,
 )
 from duplicate_profile_guard import ProfileLaunchLock, running_profile_folders
+from state_recovery import read_state_with_backup, is_valid_state_file
 
 try:
     import psutil
@@ -362,24 +363,36 @@ def load_state(plist):
     handles finding still-open windows separately."""
     state = {p: {"hwnd": None, "reopen_at": None, "fail_count": 0, "backoff_until": None,
                  "unverified_since": None} for p in plist}
-    if STATE_FILE.exists():
-        try:
-            with open(STATE_FILE, "r", encoding="utf-8") as f:
-                saved = json.load(f)
-            restored = 0
-            for profile, info in saved.items():
-                if profile not in state:
-                    continue
-                if info.get("reopen_at"):
-                    state[profile]["reopen_at"] = datetime.fromisoformat(info["reopen_at"])
-                    restored += 1
-                if info.get("backoff_until"):
-                    state[profile]["backoff_until"] = datetime.fromisoformat(info["backoff_until"])
-                state[profile]["fail_count"] = info.get("fail_count", 0)
-            if restored:
-                log(f"Restored {restored} pending reopen schedule(s) from {STATE_FILE.name}.")
-        except Exception as exc:
-            log(f"Could not read {STATE_FILE.name} ({exc}); starting with a clean schedule.")
+    backup_file = STATE_FILE.with_suffix(STATE_FILE.suffix + ".bak")
+    saved, source, primary_error, backup_error = read_state_with_backup(STATE_FILE, backup_file)
+    if source == "backup":
+        log(f"Primary state file is invalid ({primary_error}); recovered state from {backup_file.name}.")
+        diagnostic_event("state_recovered_from_backup", primary_error=str(primary_error),
+                         backup=str(backup_file.name))
+    elif source is None:
+        has_real_error = (
+            (primary_error is not None and not isinstance(primary_error, FileNotFoundError))
+            or (backup_error is not None and not isinstance(backup_error, FileNotFoundError))
+        )
+        if has_real_error:
+            log(f"Could not recover saved state (primary: {primary_error}; backup: {backup_error}); "
+                "starting with a clean schedule. Existing files were preserved.")
+            diagnostic_event("state_recovery_failed",
+                             primary_error=str(primary_error) if primary_error else None,
+                             backup_error=str(backup_error) if backup_error else None)
+    restored = 0
+    for profile, info in saved.items():
+        if profile not in state:
+            continue
+        if info.get("reopen_at"):
+            state[profile]["reopen_at"] = datetime.fromisoformat(info["reopen_at"])
+            restored += 1
+        if info.get("backoff_until"):
+            state[profile]["backoff_until"] = datetime.fromisoformat(info["backoff_until"])
+        state[profile]["fail_count"] = info.get("fail_count", 0)
+    if restored:
+        source_name = STATE_FILE.name if source == "primary" else backup_file.name
+        log(f"Restored {restored} pending reopen schedule(s) from {source_name}.")
     return state
 
 def save_state(state):
@@ -404,10 +417,16 @@ def save_state(state):
         # Preserve the previous valid state for recovery. A backup failure must
         # never prevent the primary save from proceeding.
         if STATE_FILE.exists():
-            try:
-                shutil.copy2(STATE_FILE, STATE_FILE.with_suffix(STATE_FILE.suffix + ".bak"))
-            except OSError as backup_exc:
-                diagnostic_event("state_backup_failed", error=str(backup_exc))
+            backup_path = STATE_FILE.with_suffix(STATE_FILE.suffix + ".bak")
+            if is_valid_state_file(STATE_FILE):
+                try:
+                    shutil.copy2(STATE_FILE, backup_path)
+                except OSError as backup_exc:
+                    diagnostic_event("state_backup_failed", error=str(backup_exc))
+            else:
+                # Never replace a last-known-good backup with a corrupt primary.
+                diagnostic_event("state_backup_preserved", reason="primary_state_invalid",
+                                 backup_exists=backup_path.exists())
 
         # Windows may briefly deny replacement while antivirus/indexing/another
         # process touches the file. Retry with a short bounded delay; never force it.
