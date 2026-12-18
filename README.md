@@ -33,8 +33,6 @@ Some older documentation filenames retain the _BN suffix for compatibility, but 
 | tests/test_profile_identity.py | Unit tests for profile identity resolution and legacy compatibility. |
 | duplicate_profile_guard.py | Cross-process per-profile launch lock and running-profile detection helpers. |
 | state_recovery.py | Validates persisted state and safely recovers from the backup file. |
-| batch_scheduler.py | Platform-independent ordered batch progression and launch eligibility rules. |
-| tests/test_batch_scheduler.py | Unit tests for seven-profile batch gating and reset-time reopen eligibility. |
 | tests/test_duplicate_profile_guard.py | Unit tests for duplicate profile launch protection. |
 | tests/test_state_recovery.py | Unit tests for state validation, backup fallback, and preservation. |
 | Chrome_Opener.bat | Windows launcher for the main Python script. |
@@ -65,7 +63,7 @@ py -m pip install psutil uiautomation
 
 1. Download or clone the repository to a normal local folder.
 2. Install the Python packages listed above.
-3. Close existing Chrome windows with Chrome_Opener_Close_All.bat before starting a fresh monitoring session. This allows the Chrome accessibility/rendering launch flags to take effect.
+3. Optionally close existing target Chrome windows with `py Chrome_Opener_Close_All.py` before starting a fresh monitoring session. This allows the Chrome accessibility/rendering launch flags to take effect.
 4. Run `py Chrome_Opener.py`.
 5. Review activity_log.txt for sequential profile inspection, detected limit messages, and reopen schedules.
 6. To close Chrome normally, run `py Chrome_Opener_Close_All.py`.
