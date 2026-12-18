@@ -2,6 +2,21 @@
 
 All notable repository changes are recorded here. Dates use ISO format (YYYY-MM-DD).
 
+## 1.0.6 — 2026-12-18
+
+### Added
+- Prevents launching a profile already present in target Chrome process command lines.
+- Adds a non-blocking per-profile OS file lock to coordinate launch hand-offs between concurrent Toolkit instances.
+- Detects and reports extra top-level windows resolved to the same profile without closing them.
+- Recognizes manually opened windows by their owning Chrome process profile before using the display-name fallback.
+- Adds unit tests and documentation for duplicate-profile protection.
+
+### Notes
+- Duplicate windows are reported and left open; this feature does not close or force-terminate Chrome.
+- Existing batch size, concurrent-window limit, reset scheduling, page detection, and close behavior are unchanged.
+- Windows end-to-end validation is still required.
+
+
 ## 1.0.5 — 2026-12-18
 
 ### Added

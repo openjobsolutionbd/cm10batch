@@ -1,6 +1,6 @@
 Chrome Opener Toolkit
-Version: 1.0.5
-Release: Stable Chrome profile window identity
+Version: 1.0.6
+Release: Duplicate Chrome profile protection
 Release date: 2026-12-18
 
 This file identifies the documented toolkit version.

@@ -16,6 +16,7 @@ from profile_identity import (
     profile_directory_from_command_line,
     resolve_profile_identity,
 )
+from duplicate_profile_guard import ProfileLaunchLock, running_profile_folders
 
 try:
     import psutil
@@ -553,21 +554,33 @@ def get_profile_for_window(hwnd, plist):
     actual_profile = get_profile_directory_for_window(hwnd)
     return resolve_profile_identity(identity, legacy_index, plist, actual_profile)
 
-def reconnect_existing_windows(state, plist):
-    """Reconnect tagged windows using stable folder identity, independent of list order.
+_reported_duplicate_windows = set()
 
-    Legacy index tags are accepted only when the owning Chrome process confirms
-    the same profile folder; otherwise the window is left unassigned safely.
-    """
+def report_duplicate_profile_window(profile, hwnd, existing_hwnd, source):
+    """Report an extra window for a profile without closing either window."""
+    key = (profile, int(hwnd))
+    if key in _reported_duplicate_windows:
+        return
+    _reported_duplicate_windows.add(key)
+    diagnostic_event("duplicate_profile_window", profile=profile, hwnd=int(hwnd),
+                     tracked_hwnd=int(existing_hwnd), detection_source=source)
+    log(f"[{profile}] duplicate Chrome window detected (HWND={int(hwnd)}); "
+        "leaving it open and continuing to monitor the already-tracked window.")
+
+def reconnect_existing_windows(state, plist):
+    """Reconnect tagged windows and report extra windows for the same profile."""
     reconnected = 0
-    for hwnd in chrome_windows():
+    for hwnd in all_target_chrome_windows():
         profile = get_profile_for_window(hwnd, plist)
         if profile is None:
             continue
-        if state[profile]["hwnd"] is None:
+        existing_hwnd = state[profile]["hwnd"]
+        if existing_hwnd is None:
             state[profile]["hwnd"] = hwnd
             state[profile]["reopen_at"] = None
             reconnected += 1
+        elif existing_hwnd != hwnd:
+            report_duplicate_profile_window(profile, hwnd, existing_hwnd, "window_identity")
     if reconnected:
         log(f"Reconnected to {reconnected} already-open window(s) from a previous session.")
     return reconnected
@@ -594,34 +607,46 @@ def load_profile_display_names(plist):
     return display_to_folders
 
 def identify_manual_windows(state, plist, display_to_folders):
-    """Looks at every open Chrome window we haven't tagged, and tries to
-    match its visible content against a known (unambiguous) profile
-    display name. Best-effort: skips any name shared by more than one
-    profile, since that can't be told apart this way."""
+    """Identify untagged manual windows by process profile first, then by
+    an unambiguous Chrome display name. Extra windows are reported, not closed."""
     found = 0
     tracked_hwnds = {s["hwnd"] for s in state.values() if s["hwnd"] is not None}
-    for hwnd in chrome_windows():
+    for hwnd in all_target_chrome_windows():
         if (hwnd in tracked_hwnds
                 or get_profile_identity_for_window(hwnd, plist) is not None
                 or get_profile_index_for_window(hwnd) is not None):
-            continue  # already tracked or tagged (including an unverified legacy tag)
-        texts = window_texts(hwnd)
-        if not texts:
             continue
-        for display_name, folders in display_to_folders.items():
-            if len(folders) != 1:
-                continue  # ambiguous -- more than one profile uses this name
-            folder = folders[0]
-            if state[folder]["hwnd"] is not None:
+
+        # Process command-line identity is stronger than matching visible text.
+        folder = get_profile_directory_for_window(hwnd)
+        source = "process_command_line"
+        if folder not in state:
+            folder = None
+
+        texts = None
+        if folder is None:
+            texts = window_texts(hwnd)
+            if not texts:
                 continue
-            if any(display_name in t for t in texts):
-                if not tag_window_with_profile_identity(hwnd, folder):
-                    diagnostic_event("profile_identity_tag_failed", profile=folder, hwnd=int(hwnd))
-                state[folder]["hwnd"] = hwnd
-                state[folder]["reopen_at"] = None
-                found += 1
-                log(f"[{folder}] recognized a manually-opened window by profile name '{display_name}'.")
-                break
+            for display_name, folders in display_to_folders.items():
+                if len(folders) == 1 and any(display_name in t for t in texts):
+                    folder = folders[0]
+                    source = "display_name"
+                    break
+        if folder is None:
+            continue
+
+        existing_hwnd = state[folder]["hwnd"]
+        if not tag_window_with_profile_identity(hwnd, folder):
+            diagnostic_event("profile_identity_tag_failed", profile=folder, hwnd=int(hwnd))
+        if existing_hwnd is not None and existing_hwnd != hwnd:
+            report_duplicate_profile_window(folder, hwnd, existing_hwnd, source)
+            continue
+        state[folder]["hwnd"] = hwnd
+        state[folder]["reopen_at"] = None
+        tracked_hwnds.add(hwnd)
+        found += 1
+        log(f"[{folder}] recognized a manually-opened window ({source}).")
     return found
 
 
@@ -640,16 +665,12 @@ def chrome_processes():
     return out
 
 def running_profile_names():
-    """Read Chrome processes once and return the profile folders already running.
+    """Return unique profile folders represented in target Chrome processes.
 
-    Avoids repeating a full Windows process enumeration for every profile.
+    Chrome has many child processes per profile, so process counts are not
+    duplicate-window counts. A set is used only to prevent another launch.
     """
-    running = set()
-    for info in chrome_processes():
-        for arg in (info.get("cmdline") or []):
-            if arg.lower().startswith("--profile-directory="):
-                running.add(arg.split("=", 1)[1])
-    return running
+    return running_profile_folders(chrome_processes())
 
 def profiles():
     result = []
@@ -939,34 +960,77 @@ def make_window_full_size(hwnd):
         diagnostic_event("full_window_failed", hwnd=int(hwnd), error=repr(exc))
         return False
 
+def find_profile_window(profile):
+    """Return an existing target Chrome window confidently mapped to a profile."""
+    for hwnd in all_target_chrome_windows():
+        if get_profile_identity_for_window(hwnd, plist) == profile:
+            return hwnd
+        if get_profile_directory_for_window(hwnd) == profile:
+            return hwnd
+    return None
+
+
 def launch_profile(profile, index, restore_focus_to=None):
-    """Launch a profile without changing the user's foreground window or z-order."""
-    before_handles = set(chrome_windows())
+    """Launch only if no other instance is already opening/running this profile.
+
+    The per-profile OS lock closes the race between separate toolkit instances.
+    It is held until Chrome's new top-level window has appeared.
+    """
+    launch_lock = ProfileLaunchLock(profile)
+    if not launch_lock.acquire():
+        diagnostic_event("duplicate_profile_launch_blocked", profile=profile,
+                         reason="launch_lock_unavailable_or_owned")
+        log(f"[{profile}] launch skipped: the per-profile launch guard is unavailable or another Toolkit instance is launching it.")
+        return None, None, False, "locked"
+
     try:
-        subprocess.Popen(
-            [str(CHROME), f"--profile-directory={profile}", *CHROME_EXTRA_FLAGS, "--new-window", TARGET_URL],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            creationflags=subprocess.CREATE_NO_WINDOW
+        # Recheck after acquiring the lock; another process may have launched
+        # this profile just before this instance obtained its turn.
+        existing_hwnd = find_profile_window(profile)
+        if existing_hwnd is not None:
+            if get_profile_identity_for_window(existing_hwnd, plist) is None:
+                if not tag_window_with_profile_identity(existing_hwnd, profile):
+                    diagnostic_event("profile_identity_tag_failed", profile=profile,
+                                     hwnd=int(existing_hwnd))
+            diagnostic_event("duplicate_profile_launch_blocked", profile=profile,
+                             reason="existing_window_reused")
+            log(f"[{profile}] launch skipped: attached to its already-open Chrome window.")
+            return existing_hwnd, None, None, "existing"
+        if profile in running_profile_names():
+            diagnostic_event("duplicate_profile_launch_blocked", profile=profile,
+                             reason="profile_process_already_running_without_mappable_window")
+            log(f"[{profile}] launch skipped: Chrome reports this profile running, "
+                "but no matching window could be safely identified.")
+            return None, None, False, "already_running"
+
+        before_handles = set(chrome_windows())
+        try:
+            subprocess.Popen(
+                [str(CHROME), f"--profile-directory={profile}", *CHROME_EXTRA_FLAGS, "--new-window", TARGET_URL],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=subprocess.CREATE_NO_WINDOW
+            )
+        except Exception as exc:
+            log(f"[{profile}] launch failed: {exc}")
+            return None, None, False, "failed"
+        hwnd = wait_for_new_window(before_handles)
+        if hwnd is None:
+            log(f"[{profile}] window did not appear.")
+            return None, None, False, "failed"
+        if not tag_window_with_profile_identity(hwnd, profile):
+            diagnostic_event("profile_identity_tag_failed", profile=profile, hwnd=int(hwnd))
+        # Place the new automation window behind the user's active window without activation.
+        # SWP_NOACTIVATE is essential: never switch the foreground profile/chat.
+        user32.SetWindowPos(
+            hwnd, HWND_BOTTOM, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
         )
-    except Exception as exc:
-        log(f"[{profile}] launch failed: {exc}")
-        return None, None, False
-    hwnd = wait_for_new_window(before_handles)
-    if hwnd is None:
-        log(f"[{profile}] window did not appear.")
-        return None, None, False
-    if not tag_window_with_profile_identity(hwnd, profile):
-        diagnostic_event("profile_identity_tag_failed", profile=profile, hwnd=int(hwnd))
-    # Place the new automation window behind the user's active window without activation.
-    # SWP_NOACTIVATE is essential: never switch the foreground profile/chat.
-    user32.SetWindowPos(
-        hwnd, HWND_BOTTOM, 0, 0, 0, 0,
-        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
-    )
-    if OPEN_FULL_WINDOW:
-        make_window_full_size(hwnd)
-    return hwnd, None, None   # None = not checked yet; the watcher checks it next cycle
+        if OPEN_FULL_WINDOW:
+            make_window_full_size(hwnd)
+        return hwnd, None, None, "launched"
+    finally:
+        launch_lock.release()
 
 
 # ---------- phase 1: watcher (scans every open window, nothing else in between) ----------
@@ -1098,7 +1162,17 @@ def launch_batch(batch, state):
                 f"deferring {remaining} profile(s) in this batch.")
             break
         info = state[profile]
-        new_hwnd, hit, readable = launch_profile(profile, idx)
+        new_hwnd, hit, readable, launch_status = launch_profile(profile, idx)
+        if launch_status in ("locked", "already_running"):
+            # A concurrent instance or an already-running Chrome process owns
+            # this profile. This is not a launch failure and must not add backoff.
+            continue
+        if launch_status == "existing" and new_hwnd is not None:
+            info["hwnd"] = new_hwnd
+            info["reopen_at"] = None
+            log(f"[{profile}] attached to an already-open window; monitoring it.")
+            save_state(state)
+            continue
         if new_hwnd is None:
             record_launch_failure(profile, info)
             failed.append((profile, idx))
