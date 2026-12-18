@@ -69,6 +69,29 @@ class StateRecoveryTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(StateValidationError):
                 validate_state_document({"Default": {"batch_complete": value}})
 
+    def test_chat_scan_state_fields_are_validated(self):
+        document = {
+            "Default": {
+                "next_chat_scan_at": "2026-12-18T21:00:00",
+                "chat_scan_completed": False,
+                "chat_scan_seen": ["Chat A", "Chat B"],
+                "chat_action_clicked": ["Chat A"],
+            }
+        }
+        self.assertEqual(validate_state_document(document), document)
+
+    def test_invalid_chat_scan_state_is_rejected(self):
+        invalid_records = [
+            {"chat_scan_completed": "yes"},
+            {"chat_scan_seen": "Chat A"},
+            {"chat_scan_seen": ["Chat A", 3]},
+            {"chat_action_clicked": ["Chat A", None]},
+            {"next_chat_scan_at": "not-a-date"},
+        ]
+        for record in invalid_records:
+            with self.subTest(record=record), self.assertRaises(StateValidationError):
+                validate_state_document({"Default": record})
+
     def test_missing_fields_keep_legacy_defaults(self):
         self.assertEqual(validate_state_document({"Default": {}}), {"Default": {}})
 
