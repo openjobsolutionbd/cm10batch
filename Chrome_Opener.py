@@ -960,14 +960,14 @@ def make_window_full_size(hwnd):
         diagnostic_event("full_window_failed", hwnd=int(hwnd), error=repr(exc))
         return False
 
-def profile_has_live_window(profile):
-    """Check stable window tags and owning-process identity before launching."""
-    for hwnd in chrome_windows():
+def find_profile_window(profile):
+    """Return an existing target Chrome window confidently mapped to a profile."""
+    for hwnd in all_target_chrome_windows():
         if get_profile_identity_for_window(hwnd, plist) == profile:
-            return True
+            return hwnd
         if get_profile_directory_for_window(hwnd) == profile:
-            return True
-    return False
+            return hwnd
+    return None
 
 
 def launch_profile(profile, index, restore_focus_to=None):
@@ -986,10 +986,21 @@ def launch_profile(profile, index, restore_focus_to=None):
     try:
         # Recheck after acquiring the lock; another process may have launched
         # this profile just before this instance obtained its turn.
-        if profile in running_profile_names() or profile_has_live_window(profile):
+        existing_hwnd = find_profile_window(profile)
+        if existing_hwnd is not None:
+            if get_profile_identity_for_window(existing_hwnd, plist) is None:
+                if not tag_window_with_profile_identity(existing_hwnd, profile):
+                    diagnostic_event("profile_identity_tag_failed", profile=profile,
+                                     hwnd=int(existing_hwnd))
             diagnostic_event("duplicate_profile_launch_blocked", profile=profile,
-                             reason="profile_already_running")
-            log(f"[{profile}] launch skipped: this Chrome profile is already running.")
+                             reason="existing_window_reused")
+            log(f"[{profile}] launch skipped: attached to its already-open Chrome window.")
+            return existing_hwnd, None, None, "existing"
+        if profile in running_profile_names():
+            diagnostic_event("duplicate_profile_launch_blocked", profile=profile,
+                             reason="profile_process_already_running_without_mappable_window")
+            log(f"[{profile}] launch skipped: Chrome reports this profile running, "
+                "but no matching window could be safely identified.")
             return None, None, False, "already_running"
 
         before_handles = set(chrome_windows())
@@ -1155,6 +1166,12 @@ def launch_batch(batch, state):
         if launch_status in ("locked", "already_running"):
             # A concurrent instance or an already-running Chrome process owns
             # this profile. This is not a launch failure and must not add backoff.
+            continue
+        if launch_status == "existing" and new_hwnd is not None:
+            info["hwnd"] = new_hwnd
+            info["reopen_at"] = None
+            log(f"[{profile}] attached to an already-open window; monitoring it.")
+            save_state(state)
             continue
         if new_hwnd is None:
             record_launch_failure(profile, info)
