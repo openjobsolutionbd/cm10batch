@@ -570,7 +570,7 @@ def report_duplicate_profile_window(profile, hwnd, existing_hwnd, source):
 def reconnect_existing_windows(state, plist):
     """Reconnect tagged windows and report extra windows for the same profile."""
     reconnected = 0
-    for hwnd in chrome_windows():
+    for hwnd in all_target_chrome_windows():
         profile = get_profile_for_window(hwnd, plist)
         if profile is None:
             continue
@@ -611,7 +611,7 @@ def identify_manual_windows(state, plist, display_to_folders):
     an unambiguous Chrome display name. Extra windows are reported, not closed."""
     found = 0
     tracked_hwnds = {s["hwnd"] for s in state.values() if s["hwnd"] is not None}
-    for hwnd in chrome_windows():
+    for hwnd in all_target_chrome_windows():
         if (hwnd in tracked_hwnds
                 or get_profile_identity_for_window(hwnd, plist) is not None
                 or get_profile_index_for_window(hwnd) is not None):
@@ -979,8 +979,8 @@ def launch_profile(profile, index, restore_focus_to=None):
     launch_lock = ProfileLaunchLock(profile)
     if not launch_lock.acquire():
         diagnostic_event("duplicate_profile_launch_blocked", profile=profile,
-                         reason="another_toolkit_instance_holds_launch_lock")
-        log(f"[{profile}] launch skipped: another Toolkit instance is already launching this profile.")
+                         reason="launch_lock_unavailable_or_owned")
+        log(f"[{profile}] launch skipped: the per-profile launch guard is unavailable or another Toolkit instance is launching it.")
         return None, None, False, "locked"
 
     try:
