@@ -10,6 +10,13 @@ import platform
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from profile_identity import (
+    LEGACY_PROFILE_TAG_PROP,
+    identity_property_name,
+    profile_directory_from_command_line,
+    resolve_profile_identity,
+)
+
 try:
     import psutil
 except ImportError:
@@ -202,7 +209,7 @@ user32.SetWindowPos.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, 
 user32.SetWindowPos.restype = ctypes.c_bool
 user32.GetForegroundWindow.restype = ctypes.c_void_p
 
-PROFILE_TAG_PROP = "ClaudeAutomationProfileIndex"
+PROFILE_IDENTITY_TAG_PREFIX = "ClaudeAutomationProfileIdentity:"
 
 
 # ---------- logging + persistence ----------
@@ -508,28 +515,58 @@ def wait_for_new_window(before_handles):
     return None
 
 
-def tag_window_with_profile_index(hwnd, index):
-    """Stamps the window itself (at the OS level, not in our script's
-    memory) with which profile it belongs to. This survives our script
-    restarting -- a later run can read it straight off the window."""
-    user32.SetPropW(hwnd, PROFILE_TAG_PROP, ctypes.c_void_p(index + 1))  # +1: 0 means "not found"
+def tag_window_with_profile_identity(hwnd, profile):
+    """Store a stable profile-folder identity on the OS window itself.
+
+    The property name includes the folder (for example, Profile 3), so it
+    remains meaningful if Chrome's profile enumeration order changes.
+    """
+    property_name = identity_property_name(profile)
+    return bool(user32.SetPropW(hwnd, property_name, ctypes.c_void_p(1)))
+
+def get_profile_identity_for_window(hwnd, plist):
+    """Return the stable profile-folder identity stamped on this window."""
+    for profile in plist:
+        if user32.GetPropW(hwnd, identity_property_name(profile)):
+            return profile
+    return None
 
 def get_profile_index_for_window(hwnd):
-    value = user32.GetPropW(hwnd, PROFILE_TAG_PROP)
+    """Read the legacy index tag written by versions before 1.0.5."""
+    value = user32.GetPropW(hwnd, LEGACY_PROFILE_TAG_PROP)
     if not value:
         return None
     return value - 1
 
+def get_profile_directory_for_window(hwnd):
+    """Best-effort read of the owning Chrome process's --profile-directory."""
+    try:
+        pid = ctypes.c_ulong(0)
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if not pid.value:
+            return None
+        return profile_directory_from_command_line(psutil.Process(pid.value).cmdline())
+    except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
+        return None
+
+def get_profile_for_window(hwnd, plist):
+    """Resolve stable tags first; validate legacy index tags against Chrome."""
+    identity = get_profile_identity_for_window(hwnd, plist)
+    legacy_index = None if identity is not None else get_profile_index_for_window(hwnd)
+    actual_profile = get_profile_directory_for_window(hwnd)
+    return resolve_profile_identity(identity, legacy_index, plist, actual_profile)
+
 def reconnect_existing_windows(state, plist):
-    """After a restart, re-links any still-open windows we tagged in a
-    previous run back to their profiles, so monitoring resumes on them
-    immediately instead of treating them as untracked."""
+    """Reconnect tagged windows using stable folder identity, independent of list order.
+
+    Legacy index tags are accepted only when the owning Chrome process confirms
+    the same profile folder; otherwise the window is left unassigned safely.
+    """
     reconnected = 0
     for hwnd in chrome_windows():
-        idx = get_profile_index_for_window(hwnd)
-        if idx is None or not (0 <= idx < len(plist)):
+        profile = get_profile_for_window(hwnd, plist)
+        if profile is None:
             continue
-        profile = plist[idx]
         if state[profile]["hwnd"] is None:
             state[profile]["hwnd"] = hwnd
             state[profile]["reopen_at"] = None
@@ -567,8 +604,8 @@ def identify_manual_windows(state, plist, display_to_folders):
     found = 0
     tracked_hwnds = {s["hwnd"] for s in state.values() if s["hwnd"] is not None}
     for hwnd in chrome_windows():
-        if hwnd in tracked_hwnds or get_profile_index_for_window(hwnd) is not None:
-            continue  # already tracked or already tagged by us
+        if hwnd in tracked_hwnds or get_profile_identity_for_window(hwnd, plist) is not None:
+            continue  # already tracked or already tagged with a stable identity
         texts = window_texts(hwnd)
         if not texts:
             continue
@@ -579,8 +616,8 @@ def identify_manual_windows(state, plist, display_to_folders):
             if state[folder]["hwnd"] is not None:
                 continue
             if any(display_name in t for t in texts):
-                idx = plist.index(folder)
-                tag_window_with_profile_index(hwnd, idx)
+                if not tag_window_with_profile_identity(hwnd, folder):
+                    diagnostic_event("profile_identity_tag_failed", profile=folder, hwnd=int(hwnd))
                 state[folder]["hwnd"] = hwnd
                 state[folder]["reopen_at"] = None
                 found += 1
@@ -920,7 +957,8 @@ def launch_profile(profile, index, restore_focus_to=None):
     if hwnd is None:
         log(f"[{profile}] window did not appear.")
         return None, None, False
-    tag_window_with_profile_index(hwnd, index)
+    if not tag_window_with_profile_identity(hwnd, profile):
+        diagnostic_event("profile_identity_tag_failed", profile=profile, hwnd=int(hwnd))
     # Place the new automation window behind the user's active window without activation.
     # SWP_NOACTIVATE is essential: never switch the foreground profile/chat.
     user32.SetWindowPos(
