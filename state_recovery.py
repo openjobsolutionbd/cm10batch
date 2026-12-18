@@ -17,6 +17,9 @@ def validate_state_document(document):
             raise StateValidationError("profile keys must be non-empty strings")
         if not isinstance(info, dict):
             raise StateValidationError(f"state for {profile!r} must be an object")
+        batch_complete = info.get("batch_complete", False)
+        if not isinstance(batch_complete, bool):
+            raise StateValidationError(f"{profile!r}.batch_complete must be a boolean")
         for field in ("reopen_at", "backoff_until"):
             value = info.get(field)
             if value is not None:
