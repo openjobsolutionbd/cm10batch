@@ -85,7 +85,7 @@ Do not run multiple copies of the monitor at the same time unless the scripts ha
 
 ## Testing Status
 
-Focused profile-identity, duplicate-profile, and state-recovery unit tests are included under tests/ and can be run with:
+Focused profile-identity, duplicate-profile, state-recovery, and seven-profile batch-scheduler unit tests are included under tests/ and can be run with:
 
 ~~~text
 py -m unittest discover -s tests -v
