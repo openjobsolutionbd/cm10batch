@@ -1716,9 +1716,10 @@ def scan_chats_for_profile(profile, hwnd, info):
 
                 # Persist this title only after its conversation reached a
                 # stable, readable state. A later retry will skip it entirely.
-                seen_titles.add(title)
+                if title not in failed_titles:
+                    seen_titles.add(title)
+                    inspected_this_run += 1
                 info["chat_scan_seen"] = seen_titles
-                inspected_this_run += 1
                 save_state(state)
 
                 if not _return_to_chat_list(hwnd):
