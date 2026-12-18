@@ -2,6 +2,19 @@
 
 All notable repository changes are recorded here. Dates use ISO format (YYYY-MM-DD).
 
+## 1.0.5 — 2026-12-18
+
+### Added
+- Replaced index-based Chrome window tags with stable profile-folder identity tags.
+- Reconnects tagged windows by profile folder name, so profile enumeration order changes do not redirect a window to another profile.
+- Retains compatibility with legacy index tags, accepting them only when the owning Chrome process confirms the same profile folder.
+- Added platform-independent unit tests for stable identity, command-line profile extraction, and legacy-tag validation.
+
+### Notes
+- This release changes only profile/window identity handling.
+- Batch size, reset scheduling, page detection, and normal Chrome close behavior are unchanged.
+- Windows end-to-end validation is still required.
+
 ## 1.0.4 — 2026-12-17
 
 ### Added
