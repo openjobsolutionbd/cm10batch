@@ -72,6 +72,18 @@ class StateRecoveryTests(unittest.TestCase):
     def test_missing_fields_keep_legacy_defaults(self):
         self.assertEqual(validate_state_document({"Default": {}}), {"Default": {}})
 
+    def test_pending_reset_at_is_validated_like_other_datetimes(self):
+        validate_state_document({"Default": {"pending_reset_at": "2026-12-19T05:50:00"}})
+        validate_state_document({"Default": {"pending_reset_at": None}})
+        for value in ("tomorrow", 12345):
+            with self.subTest(value=value), self.assertRaises(StateValidationError):
+                validate_state_document({"Default": {"pending_reset_at": value}})
+
+    def test_old_state_without_pending_reset_at_is_still_valid(self):
+        old = {"Default": {"reopen_at": "2026-12-18T15:30:00", "backoff_until": None,
+                           "fail_count": 0, "batch_complete": True}}
+        self.assertEqual(validate_state_document(old), old)
+
 
 if __name__ == "__main__":
     unittest.main()

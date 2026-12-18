@@ -1,6 +1,6 @@
 Chrome Opener Toolkit
-Version: 1.0.9
-Release: One-at-a-time sequential profile inspection
+Version: 1.0.10
+Release: Phase 4 hardening - reset time saved before close, scheduler tests
 Release date: 2026-12-18
 
 This file identifies the documented toolkit version.

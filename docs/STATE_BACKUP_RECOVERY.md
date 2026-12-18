@@ -23,6 +23,8 @@ A valid primary file always takes precedence over the backup.
 The state document must be a JSON object keyed by non-empty profile-folder
 names. Each profile value must be an object. Optional `reopen_at` and
 `backoff_until` values must be null or ISO-formatted datetime strings.
+Optional `pending_reset_at` (version 1.0.10) is validated like `reopen_at`; state files without it stay valid. It holds a detected reset time whose window has not closed yet.
+
 Optional `batch_complete` must be a boolean. This legacy field name now records
 whether the profile has completed its one-time initial inspection, regardless of
 whether it was clear or limited. A pending `reopen_at` also implies that the

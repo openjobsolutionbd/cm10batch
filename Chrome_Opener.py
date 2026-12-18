@@ -18,6 +18,7 @@ from profile_identity import (
 )
 from duplicate_profile_guard import ProfileLaunchLock, running_profile_folders
 from state_recovery import read_state_with_backup, is_valid_state_file
+from scheduler_core import next_pending_profile, first_unverified_profile, due_reset_profiles
 
 try:
     import psutil
@@ -309,6 +310,19 @@ def record_launch_failure(profile, info):
     log(f"[{profile}] failed to open (attempt {info['fail_count']}) -- temporarily skipped; retry after {minutes} min, at {info['backoff_until']:%H:%M}.")
     save_state(state)
 
+CLOSE_LOG_INTERVAL_MINUTES = 5
+
+def _log_allowed(info, key, minutes=CLOSE_LOG_INTERVAL_MINUTES):
+    """True when a repeating message may be logged now; stamps the time when it is.
+
+    Keeps a profile whose window will not close from writing the same line every cycle."""
+    last = info.get(key)
+    now = datetime.now()
+    if last is not None and (now - last) < timedelta(minutes=minutes):
+        return False
+    info[key] = now
+    return True
+
 def record_launch_success(profile, info, new_hwnd, hit, state, readable=True):
     """Update tracking for a successfully created browser window.
 
@@ -319,12 +333,23 @@ def record_launch_success(profile, info, new_hwnd, hit, state, readable=True):
     info["backoff_until"] = None
     info["unverified_since"] = None
     info["unreadable_first"] = None
+    if not hit and readable:
+        info["pending_reset_at"] = None
     if hit:
         new_reset_at, reason = compute_reopen_time(hit)
-        log(f"[{profile}] still limited -> closing again. Will reopen at {new_reset_at:%Y-%m-%d %H:%M} ({reason}).")
+        # Persist the detected reset time BEFORE trying to close, so it is not lost
+        # if the window cannot be closed now or the Toolkit stops in between.
+        if info.get("pending_reset_at") != new_reset_at:
+            info["pending_reset_at"] = new_reset_at
+            save_state(state)
+        if _log_allowed(info, "close_log_at"):
+            log(f"[{profile}] limit found -> closing. Will reopen at {new_reset_at:%Y-%m-%d %H:%M} ({reason}).")
         if close_window(new_hwnd):
             info["hwnd"] = None
             info["reopen_at"] = new_reset_at
+            info["pending_reset_at"] = None
+            info["close_log_at"] = None
+            info["close_fail_log_at"] = None
             info["batch_complete"] = True
         else:
             # Keep tracking a window that did not close so the watcher can try again.
@@ -333,7 +358,9 @@ def record_launch_success(profile, info, new_hwnd, hit, state, readable=True):
             # Keep this profile at the head of the one-at-a-time queue until
             # its limited window has closed successfully, including reset retries.
             info["batch_complete"] = False
-            log(f"[{profile}] window could not be closed yet; keeping it under monitoring before advancing.")
+            if _log_allowed(info, "close_fail_log_at"):
+                log(f"[{profile}] window could not be closed yet; reset time {new_reset_at:%Y-%m-%d %H:%M} is saved. "
+                    "Keeping it under monitoring before advancing.")
     elif not user32.IsWindow(new_hwnd):
         # Closed (by the user or by Chrome) while it was still loading: there is
         # nothing to verify, so don't track a dead handle or claim anything about it.
@@ -363,7 +390,8 @@ def load_state(plist):
     present. hwnd is never restored here -- reconnect_existing_windows()
     handles finding still-open windows separately."""
     state = {p: {"hwnd": None, "reopen_at": None, "fail_count": 0, "backoff_until": None,
-                 "batch_complete": False, "unverified_since": None} for p in plist}
+                 "batch_complete": False, "unverified_since": None,
+                 "pending_reset_at": None} for p in plist}
     backup_file = STATE_FILE.with_suffix(STATE_FILE.suffix + ".bak")
     saved, source, primary_error, backup_error = read_state_with_backup(STATE_FILE, backup_file)
     if source == "backup":
@@ -390,6 +418,8 @@ def load_state(plist):
             restored += 1
         if info.get("backoff_until"):
             state[profile]["backoff_until"] = datetime.fromisoformat(info["backoff_until"])
+        if info.get("pending_reset_at"):
+            state[profile]["pending_reset_at"] = datetime.fromisoformat(info["pending_reset_at"])
         state[profile]["fail_count"] = info.get("fail_count", 0)
         # Legacy pending-reset records have already completed their first run.
         state[profile]["batch_complete"] = info.get("batch_complete", bool(info.get("reopen_at")))
@@ -409,6 +439,8 @@ def save_state(state):
                 "backoff_until": info["backoff_until"].isoformat() if info["backoff_until"] else None,
                 "fail_count": info["fail_count"],
                 "batch_complete": bool(info.get("batch_complete", False)),
+                "pending_reset_at": (info["pending_reset_at"].isoformat()
+                                     if info.get("pending_reset_at") else None),
             }
             for profile, info in state.items()
         }
@@ -1151,23 +1183,6 @@ def watch_open_windows(state):
 
 # ---------- sequential profile inspection + reset-time reopen ----------
 
-def due_reset_profiles(state, plist, running_profiles, now):
-    """Only profiles with a persisted reset time may reopen after the first pass."""
-    due = []
-    for idx, profile in enumerate(plist):
-        info = state[profile]
-        if info["hwnd"] is not None or info["reopen_at"] is None:
-            continue
-        if now < info["reopen_at"]:
-            continue
-        if info["backoff_until"] is not None and now < info["backoff_until"]:
-            continue
-        if profile in running_profiles:
-            continue
-        due.append((profile, idx))
-    return due
-
-
 def open_window_count(state):
     """Count live target-Chrome windows for status reporting only; there is no window cap."""
     live_hwnds = set(all_target_chrome_windows())
@@ -1288,10 +1303,7 @@ try:
                 save_state(state)
 
         # Always finish the earliest uninspected profile before opening another.
-        pending_profile = next(
-            (p for p in plist if not state[p].get("batch_complete", False)),
-            None
-        )
+        pending_profile = next_pending_profile(plist, state)
         if pending_profile is not None:
             profile_index = plist.index(pending_profile)
             if resources_safe_for_launch() or state[pending_profile].get("hwnd") is not None:
@@ -1299,12 +1311,7 @@ try:
         else:
             # The first pass is complete. Finish verifying any reset-reopened
             # page that is still unreadable before considering another profile.
-            unverified_profile = next(
-                (p for p in plist
-                 if state[p].get("hwnd") is not None
-                 and state[p].get("unverified_since") is not None),
-                None
-            )
+            unverified_profile = first_unverified_profile(plist, state)
             if unverified_profile is not None:
                 profile_index = plist.index(unverified_profile)
                 inspect_profile_once(unverified_profile, profile_index, state, initial_pass=False)
