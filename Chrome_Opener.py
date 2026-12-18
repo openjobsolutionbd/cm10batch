@@ -1610,7 +1610,8 @@ def scan_chats_for_profile(profile, hwnd, info):
                         diagnostic_event("chat_action_click_unverified", profile=profile,
                                          chat="current_page", action=current_label)
                 else:
-                    log(f"[{profile}] [current page] found {current_label}, but UI Automation could not click it.")
+                    failed_titles.add(current_action_key)
+                    log(f"[{profile}] [current page] found {current_label}, but UI Automation could not click it; it remains pending for retry.")
                     diagnostic_event("chat_action_click_failed", profile=profile,
                                      chat="current_page", action=current_label)
             else:
@@ -1719,6 +1720,7 @@ def scan_chats_for_profile(profile, hwnd, info):
                 if title not in failed_titles:
                     seen_titles.add(title)
                     inspected_this_run += 1
+                    diagnostic_event("chat_inspected", profile=profile, chat=title)
                 info["chat_scan_seen"] = seen_titles
                 save_state(state)
 
@@ -1731,6 +1733,8 @@ def scan_chats_for_profile(profile, hwnd, info):
         completed = not failed_titles and not reached_cap and idle_pages >= CHAT_LIST_IDLE_PAGES
         if completed:
             log(f"[{profile}] one-time chat scan complete: inspected {len(seen_titles)} chat(s), clicked {clicked_count} Continue/Try again action(s). No more periodic rescans will occur for this profile.")
+            diagnostic_event("chat_scan_completed", profile=profile, inspected=len(seen_titles),
+                             clicked=clicked_count)
         elif reached_cap:
             log(f"[{profile}] chat scan paused at the {CHAT_SCAN_MAX_ITEMS}-chat safety cap; completed chats are saved and only remaining chats will be scanned on retry.")
         elif failed_titles:
