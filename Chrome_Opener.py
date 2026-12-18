@@ -1582,6 +1582,7 @@ def scan_chats_for_profile(profile, hwnd, info):
     tab_confirmed = False
     using_existing_list = False
     original_tab_caption = ""
+    original_tab_count = None
     completed = False
     try:
         user32.SetForegroundWindow(hwnd)
@@ -1627,6 +1628,7 @@ def scan_chats_for_profile(profile, hwnd, info):
             old_caption = _window_caption(hwnd)
             original_tab_caption = old_caption
             old_tab_count = _chrome_tab_count(hwnd)
+            original_tab_count = old_tab_count
             subprocess.Popen(
                 [str(CHROME), f"--profile-directory={profile}", "--new-tab", CHAT_LIST_URL],
                 stdout=subprocess.DEVNULL,
@@ -1748,16 +1750,30 @@ def scan_chats_for_profile(profile, hwnd, info):
     finally:
         if tab_open_requested and tab_confirmed and user32.IsWindow(hwnd):
             try:
-                current_caption = _window_caption(hwnd)
-                if (original_tab_caption
-                        and current_caption.casefold() != original_tab_caption.casefold()):
+                current_tab_count = _chrome_tab_count(hwnd)
+                scanner_tab_is_current = _wait_for_chat_list(
+                    hwnd, timeout=1, stable_reads_required=1
+                )
+                tab_count_confirms_extra_tab = (
+                    original_tab_count is not None
+                    and current_tab_count is not None
+                    and current_tab_count > original_tab_count
+                )
+                if scanner_tab_is_current and tab_count_confirms_extra_tab:
                     user32.SetForegroundWindow(hwnd)
                     root = auto.ControlFromHandle(hwnd)
                     root.SetActive()
                     root.SendKeys("{Ctrl}w", waitTime=0.15)
                     time.sleep(0.25)
-            except Exception:
-                pass
+                else:
+                    log(f"[{profile}] temporary chat-list tab was not safely identifiable at cleanup; leaving tabs open rather than closing a possibly unrelated tab.")
+                    diagnostic_event("chat_scan_tab_cleanup_skipped", profile=profile,
+                                     current_tab_count=current_tab_count,
+                                     original_tab_count=original_tab_count)
+            except Exception as cleanup_exc:
+                log(f"[{profile}] could not safely close the temporary chat-list tab: {cleanup_exc}")
+                diagnostic_event("chat_scan_tab_cleanup_error", profile=profile,
+                                 error=repr(cleanup_exc))
         if original_foreground and user32.IsWindow(original_foreground):
             user32.SetForegroundWindow(original_foreground)
 
@@ -1783,7 +1799,8 @@ display_to_folders = load_profile_display_names(plist)
 save_state(state)
 
 print("\nOpening and inspecting profiles one by one. Each profile is checked once in the initial pass; "
-      "clear profiles stay open, limited profiles are closed normally and scheduled for their reset time. "
+      "after its page is readable, its current conversation and chat list are scanned for Continue / Try again. "
+      "Clear profiles stay open, limited profiles are closed normally and scheduled for their reset time. "
       "After the last profile, the initial pass will not start over. Press Ctrl+C to stop.\n")
 
 cycle_count = 0
