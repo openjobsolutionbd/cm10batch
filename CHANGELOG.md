@@ -2,6 +2,23 @@
 
 All notable repository changes are recorded here. Dates use ISO format (YYYY-MM-DD).
 
+## 1.0.10 — 2026-12-18
+
+### Added
+- Adds a one-time, resumable Claude chat-list scan for each profile after its current page is readable.
+- Checks the current conversation first, then visits unseen chat-list entries one at a time and waits for each conversation's UI Automation tree to become ready and stable.
+- Detects only exact in-chat Continue / Try again controls using contextual text, accepted control types, and main-pane geometry; rejects the unrelated page-header Continue control.
+- Clicks eligible actions through UI Automation, waits briefly, checks whether the action disappeared, and records separate detection/click-verification diagnostics.
+- Persists inspected chat titles, click-suppression keys, scan completion, and retry time in profile_state.json; incomplete scans retry without reopening already inspected chats.
+- Adds platform-independent tests for action labels, context requirements, control types, and geometry.
+
+### Notes
+- Chat titles are the available stable key; two different chats with identical titles can collide.
+- The chat list and each conversation may wait up to 180 seconds for a stable readable UI; incomplete scans retry after 15 minutes.
+- A completed one-time scan does not automatically include chats created later.
+- Windows end-to-end validation with the live Claude UI is still required.
+- The existing sequential profile-opening flow, reset scheduling, normal close behavior, and no-force-kill rule are preserved.
+
 ## 1.0.9 — 2026-12-18
 
 ### Changed
