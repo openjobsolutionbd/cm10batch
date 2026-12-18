@@ -13,6 +13,7 @@ Chrome Opener Toolkit opens and monitors selected Chrome profiles, detects known
 
 - [User Guide](docs/USER_GUIDE.md) — installation, setup, normal operation, and troubleshooting.
 - [Profile Identity Protection](docs/PROFILE_IDENTITY.md) — stable window identity and legacy-tag compatibility.
+- [Duplicate Profile Protection](docs/DUPLICATE_PROFILE_PROTECTION.md) — detects existing profile windows and coordinates concurrent launches.
 - [Limit Detection and Reset-Time Parsing](docs/LIMIT_DETECTION.md) — supported message patterns, date/time handling, safeguards, and known limitations.
 - [Shutdown and Temporary-File Cleanup](docs/SHUTDOWN_AND_CLEANUP.md) — exact cleanup scope and shutdown behavior.
 - [Diagnostics Guide](Diagnostics/README_BN.txt) — diagnostic events, reports, privacy, and support bundle.
@@ -28,6 +29,8 @@ Some older documentation filenames retain the _BN suffix for compatibility, but 
 | Chrome_Opener.py | Opens and monitors configured Chrome profiles; detects limit messages and schedules reopen attempts. |
 | profile_identity.py | Platform-independent stable profile identity and legacy-tag resolution helpers. |
 | tests/test_profile_identity.py | Unit tests for profile identity resolution and legacy compatibility. |
+| duplicate_profile_guard.py | Cross-process per-profile launch lock and running-profile detection helpers. |
+| tests/test_duplicate_profile_guard.py | Unit tests for duplicate profile launch protection. |
 | Chrome_Opener.bat | Windows launcher for the main Python script. |
 | Chrome_Opener_Close_All.py | Requests normal closure of visible windows belonging to the selected Chrome installation. |
 | Chrome_Opener_Close_All.bat | Launcher for the close-all utility. |
@@ -76,7 +79,7 @@ Do not run multiple copies of the monitor at the same time unless the scripts ha
 
 ## Testing Status
 
-Focused profile-identity unit tests are included in tests/test_profile_identity.py and can be run with:
+Focused profile-identity and duplicate-profile unit tests are included under tests/ and can be run with:
 
 ~~~text
 py -m unittest discover -s tests -v
