@@ -64,6 +64,11 @@ class StateRecoveryTests(unittest.TestCase):
         self.primary.write_text("{invalid", encoding="utf-8")
         self.assertFalse(is_valid_state_file(self.primary))
 
+    def test_batch_complete_must_be_boolean(self):
+        for value in (0, 1, "true", None):
+            with self.subTest(value=value), self.assertRaises(StateValidationError):
+                validate_state_document({"Default": {"batch_complete": value}})
+
     def test_missing_fields_keep_legacy_defaults(self):
         self.assertEqual(validate_state_document({"Default": {}}), {"Default": {}})
 
