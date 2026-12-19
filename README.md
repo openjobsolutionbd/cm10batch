@@ -1,6 +1,6 @@
 # Chrome Opener Toolkit
 
-**Current documented version:** 1.7.0  
+**Current documented version:** 1.8.0  
 **Platform:** Windows 10/11  
 **Primary browser:** Google Chrome  
 **Status:** Active development; Windows end-to-end validation is still required.
@@ -50,6 +50,8 @@ Some older documentation filenames retain the _BN suffix for compatibility, but 
 | page_health.py | Phase 11 page-health classification and false-alarm confirmation. |
 | tests/test_page_health.py | Unit tests for page-health rules. |
 | tests/test_page_health_integration.py | Stub-based tests for the open-window health monitor. |
+| error_classes.py | Phase 12 error categories, recovery actions and the bounded error budget. |
+| tests/test_error_classes.py | Unit tests for error classification. |
 | state_recovery.py | Validates persisted state and safely recovers from the backup file. |
 | chat_action_rules.py | Platform-independent contextual matching rules for Continue / Try again controls. |
 | tests/test_chat_action_rules.py | Unit tests for exact labels, context, control type, and page geometry. |

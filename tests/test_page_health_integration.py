@@ -3,6 +3,7 @@ import ast
 import unittest
 from pathlib import Path
 
+import error_classes
 import limit_detection
 import page_health
 
@@ -46,6 +47,7 @@ class Harness:
         self.ns = {
             "time": type("T", (), {"time": staticmethod(lambda: h.now)}),
             "user32": FakeUser32(), "page_health": page_health, "limit_detection": limit_detection,
+            "error_classes": error_classes,
             "window_is_hung": lambda hwnd: h.page["hung"], "scan_window": scan_window,
             "log": self.logs.append,
             "diagnostic_event": lambda e, **k: self.events.append((e, k)),
