@@ -1,7 +1,8 @@
 import unittest
 from datetime import datetime, timedelta
 
-from scheduler_core import due_reset_profiles, first_unverified_profile, next_pending_profile
+from scheduler_core import (due_reset_profiles, first_unverified_profile, initial_pass_complete,
+                            next_pending_profile)
 
 
 def make_info(**overrides):
@@ -82,6 +83,27 @@ class DueResetProfilesTests(unittest.TestCase):
         state = {p: make_info() for p in self.plist}
         state["Default"]["reopen_at"] = self.now
         self.assertEqual(due_reset_profiles(state, self.plist, set(), self.now), [("Default", 0)])
+
+
+class BackoffSkipTests(unittest.TestCase):
+    def test_backoff_profile_is_skipped_only_when_now_is_given(self):
+        now = datetime(2026, 12, 18, 12, 0, 0)
+        plist = ["A", "B"]
+        state = {"A": make_info(backoff_until=now + timedelta(minutes=10)), "B": make_info()}
+        self.assertEqual(next_pending_profile(plist, state), "A")       # legacy behaviour
+        self.assertEqual(next_pending_profile(plist, state, now), "B")
+        self.assertEqual(next_pending_profile(plist, state, now + timedelta(minutes=11)), "A")
+
+    def test_open_profile_with_stale_backoff_is_never_skipped(self):
+        now = datetime(2026, 12, 18, 12, 0, 0)
+        state = {"A": make_info(hwnd=3, backoff_until=now + timedelta(minutes=10))}
+        self.assertEqual(next_pending_profile(["A"], state, now), "A")
+
+    def test_initial_pass_complete(self):
+        state = {"A": make_info(batch_complete=True), "B": make_info()}
+        self.assertFalse(initial_pass_complete(["A", "B"], state))
+        state["B"]["batch_complete"] = True
+        self.assertTrue(initial_pass_complete(["A", "B"], state))
 
 
 if __name__ == "__main__":

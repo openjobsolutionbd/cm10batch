@@ -6,16 +6,30 @@ is next. The caller is responsible for acting on the decision one profile at a t
 """
 
 
-def next_pending_profile(plist, state):
+def next_pending_profile(plist, state, now=None):
     """Return the earliest profile whose one-time initial inspection is not complete.
 
     `batch_complete` is the legacy field name; it now means "initial inspection done".
-    Returns None when the initial pass is finished.
+    When `now` is given, a profile with no window whose launch recently failed
+    (`backoff_until` in the future) is skipped for now, so one failing profile cannot
+    block every other profile; it is picked up again when its backoff ends.
+    Returns None when nothing can be started right now.
     """
     for profile in plist:
-        if not state[profile].get("batch_complete", False):
-            return profile
+        info = state[profile]
+        if info.get("batch_complete", False):
+            continue
+        if now is not None and info.get("hwnd") is None:
+            backoff = info.get("backoff_until")
+            if backoff is not None and now < backoff:
+                continue
+        return profile
     return None
+
+
+def initial_pass_complete(plist, state):
+    """True when every detected profile has completed its one-time initial inspection."""
+    return all(state[p].get("batch_complete", False) for p in plist)
 
 
 def first_unverified_profile(plist, state):

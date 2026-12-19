@@ -2,6 +2,22 @@
 
 All notable repository changes are recorded here. Dates use ISO format (YYYY-MM-DD).
 
+## 1.1.0 - 2026-12-18
+
+Phase 5 - Smart Profile Processing Manager. The sequential workflow is unchanged.
+
+### Added
+- `profile_manager.py` (`ProcessingManager`): derived per-profile status, a guard that refuses to start a second profile while another is in progress or unverified, refusal of a second initial inspection, processed/pending tracking and a summary used by the heartbeat log.
+- `scheduler_core.initial_pass_complete()` and the optional `now` argument of `next_pending_profile()`.
+- `docs/PROFILE_PROCESSING_MANAGER.md`, `tests/test_profile_manager.py`.
+
+### Changed
+- A profile whose launch failed (active backoff, no window) no longer blocks the profiles after it; it stays pending and is retried when its backoff ends. Unverified open profiles still block progress.
+- Every inspection goes through `managed_inspect()`.
+
+### Notes
+- Unit tests and static checks only. Windows end-to-end validation with real Chrome is still required.
+
 ## 1.0.10 - 2026-12-18
 
 Phase 4 hardening. The sequential workflow is unchanged.
