@@ -1,6 +1,6 @@
 # Chrome Opener Toolkit
 
-**Current documented version:** 1.10.0  
+**Current documented version:** 1.11.0  
 **Platform:** Windows 10/11  
 **Primary browser:** Google Chrome  
 **Status:** Active development; Windows end-to-end validation is still required.
@@ -56,6 +56,9 @@ Some older documentation filenames retain the _BN suffix for compatibility, but 
 | tests/test_resource_monitor.py | Unit tests for resource monitoring and scheduler timing helpers. |
 | crash_recovery.py | Phase 14 session marker, second-instance guard and startup repair of interrupted operations. |
 | tests/test_crash_recovery.py | Unit tests for crash detection and recovery. |
+| shutdown_coordination.py | Phase 15 stop-request file, Toolkit process check and bounded wait used by the shutdown script. |
+| tests/test_shutdown_coordination.py | Unit tests for shutdown coordination. |
+| tests/test_safe_shutdown_structure.py | Structural tests for the safe-shutdown wiring and the no-force rule. |
 | state_recovery.py | Validates persisted state and safely recovers from the backup file. |
 | chat_action_rules.py | Platform-independent contextual matching rules for Continue / Try again controls. |
 | tests/test_chat_action_rules.py | Unit tests for exact labels, context, control type, and page geometry. |

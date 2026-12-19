@@ -66,3 +66,46 @@ Test on the target Windows PC before relying on this feature:
 7. Confirm an open Chrome confirmation dialog causes shutdown to be cancelled.
 
 Do not experiment with real personal files. Full Windows integration testing has not yet been completed for this repository revision.
+
+## Safe shutdown order (Phase 15, version 1.11.0)
+
+`Chrome_Opener_Shut_Down.py` now stops the monitor first. The order is fixed:
+
+1. **Stop the Toolkit.** If a Toolkit is running (found through `session.json` and
+   a check that the pid really runs `Chrome_Opener.py`), the script writes
+   `shutdown.request` and waits up to 150 seconds. The Toolkit notices the request
+   at the start of its next cycle (within a few seconds when idle; a running page
+   check or chat scan finishes or pauses first), saves its state, removes
+   `session.json` and exits **without waiting for a key press and without touching
+   Chrome**.
+2. **Close Chrome windows normally** (`WM_CLOSE`, as before). The monitor is gone, so
+   nothing can reopen a window or race a state write.
+3. **Clean old temporary files** (unchanged: current user's temp folder, only items
+   older than 24 hours).
+4. **Ask Windows for a normal shutdown** (no `/f`, unchanged).
+
+If the Toolkit does not stop within 150 seconds, the request file is withdrawn and
+the shutdown is **cancelled**: nothing was closed, nothing was forced. A visible
+Chrome window that will not close still cancels the shutdown, as before.
+
+### Other ways the Toolkit ends
+
+| How it ends | State saved? | Session marker |
+|---|---|---|
+| Shutdown request (above) | yes | removed |
+| Ctrl+C | yes | removed |
+| Console window closed, user logoff or Windows shutdown | yes, from a console-control handler (Windows gives it only a few seconds) | removed |
+| Unrecoverable error | yes | kept, with the error text (next start reports it) |
+| Crash or power loss | last periodic save | kept (next start reports a crash) |
+
+A chat scan that is interrupted by a stop request keeps its progress and resumes
+after the next start.
+
+`Chrome_Opener_Close_All.py` only **warns** if a Toolkit is running (it may reopen
+windows that script closes); it does not stop it. Use Shut_Down for a full stop.
+
+### Limits
+
+The console-close handler depends on Windows delivering the event in time; the
+periodic state save is the fallback. Verified by unit and structural tests only; a
+real Windows shutdown has not been exercised.

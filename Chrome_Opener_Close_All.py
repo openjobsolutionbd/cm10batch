@@ -76,6 +76,20 @@ print("=" * 64)
 print(f"        CLOSE ALL {BROWSER_LABEL.upper()} PROFILES")
 print("=" * 64)
 
+# Closing every window while the Toolkit is running makes it think the windows vanished and it may
+# reopen them. Warn only; this script never stops the Toolkit (use Chrome_Opener_Shut_Down.py for that).
+try:
+    import shutdown_coordination
+    _toolkit_pid = shutdown_coordination.running_toolkit_pid(
+        Path(__file__).resolve().parent / "session.json",
+        lambda pid: shutdown_coordination.is_toolkit_process(pid, psutil))
+except Exception:
+    _toolkit_pid = None
+if _toolkit_pid:
+    print(f"WARNING: the Chrome Opener Toolkit is running (pid {_toolkit_pid}). It may reopen windows closed here.")
+    print("Stop it first (Ctrl+C in its window) if you want these windows to stay closed.")
+    print()
+
 for round_num in range(1, CONFIRM_ROUNDS + 1):
     windows = chrome_windows()
     if not windows:

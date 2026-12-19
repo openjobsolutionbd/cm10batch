@@ -2,6 +2,7 @@ import ctypes
 import os
 import subprocess
 import time
+from datetime import datetime
 from pathlib import Path
 
 try:
@@ -11,7 +12,13 @@ except ImportError:
     input("\nPress Enter to exit...")
     raise SystemExit(1)
 
+import shutdown_coordination
+
 BROWSER_LABEL = "Google Chrome"
+SCRIPT_DIR = Path(__file__).resolve().parent
+SESSION_FILE = SCRIPT_DIR / "session.json"
+SHUTDOWN_REQUEST_FILE = SCRIPT_DIR / "shutdown.request"
+TOOLKIT_STOP_TIMEOUT_SECONDS = 150   # the Toolkit may be finishing a page check or chat scan
 
 # Cleanup only the current user's verified AppData\Local\Temp folder,
 # and only items older than 24 hours.
@@ -198,6 +205,27 @@ def clean_user_temp():
         print(f"Cleanup time limit ({CLEANUP_TIMEOUT_SECONDS}s) reached; remaining items were left untouched.")
     print("Only current user's AppData\\Local\\Temp was checked; items newer than 24 hours were kept.")
 
+
+# Step 1: stop the monitor first so it cannot relaunch Chrome or write state while we close things.
+toolkit_pid = shutdown_coordination.running_toolkit_pid(
+    SESSION_FILE, lambda pid: shutdown_coordination.is_toolkit_process(pid, psutil))
+if toolkit_pid:
+    print(f"The Chrome Opener Toolkit is running (pid {toolkit_pid}). Asking it to save its state and stop...")
+    shutdown_coordination.request_stop(SHUTDOWN_REQUEST_FILE, datetime.now(), "Chrome_Opener_Shut_Down")
+    stopped = shutdown_coordination.wait_for_exit(
+        toolkit_pid,
+        lambda pid: psutil.pid_exists(pid) and shutdown_coordination.is_toolkit_process(pid, psutil),
+        timeout=TOOLKIT_STOP_TIMEOUT_SECONDS, poll=1.0)
+    if not stopped:
+        shutdown_coordination.clear_request(SHUTDOWN_REQUEST_FILE)
+        print(f"The Toolkit did not stop within {TOOLKIT_STOP_TIMEOUT_SECONDS} seconds (it may be busy).")
+        print("Shutdown CANCELLED. Nothing was closed or forced. Try again in a minute, or press Ctrl+C")
+        print("in the Toolkit window and run this again.")
+        input("\nPress Enter to exit...")
+        raise SystemExit(1)
+    print("The Toolkit stopped and saved its state.")
+else:
+    print("The Chrome Opener Toolkit is not running; nothing to stop first.")
 
 print("Requesting Google Chrome windows to close normally (no forced close)...")
 for hwnd in target_windows():

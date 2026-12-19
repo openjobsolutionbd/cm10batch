@@ -27,6 +27,8 @@ import limit_detection
 import page_health
 import reset_time
 import resource_monitor
+import shutdown_coordination
+import threading
 import retry_policy
 from chat_action_rules import select_action_candidate
 
@@ -141,6 +143,7 @@ LOG_FILE = SCRIPT_DIR / "activity_log.txt"
 DIAGNOSTICS_DIR = SCRIPT_DIR / "Diagnostics"
 DIAGNOSTICS_FILE = DIAGNOSTICS_DIR / "events.jsonl"
 STATE_FILE = SCRIPT_DIR / "profile_state.json"
+SHUTDOWN_REQUEST_FILE = SCRIPT_DIR / "shutdown.request"   # written by Chrome_Opener_Shut_Down.py (Phase 15)
 SESSION_FILE = SCRIPT_DIR / "session.json"   # crash-detection marker (Phase 14); removed on a normal stop
 
 pf = os.environ.get("PROGRAMFILES", "")
@@ -1744,6 +1747,10 @@ def scan_chats_for_profile(profile, hwnd, info):
             for title, _old_control in pending:
                 if inspected_this_run >= CHAT_SCAN_MAX_ITEMS:
                     break
+                if shutdown_requested():
+                    log(f"[{profile}] chat scan paused: shutdown requested. Progress is kept.")
+                    failed_titles.add(title)     # incomplete: retried after the next start
+                    break
                 row = _find_chat_row(hwnd, title)
                 if row is None or not _click_control(row):
                     failed_titles.add(title)
@@ -1962,11 +1969,7 @@ log(f"Detected profiles={len(plist)}. Each profile will be opened and inspected 
 
 def _is_toolkit_process(pid):
     """True when `pid` is a live process running Chrome_Opener.py (not a reused pid)."""
-    try:
-        cmdline = psutil.Process(pid).cmdline()
-    except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
-        return False
-    return any(os.path.basename(part).lower() == "chrome_opener.py" for part in cmdline)
+    return shutdown_coordination.is_toolkit_process(pid, psutil)
 
 previous_session = crash_recovery.inspect_previous_session(SESSION_FILE, _is_toolkit_process)
 if previous_session.status == "running":
@@ -1984,6 +1987,41 @@ if previous_session.status in ("crashed", "errored"):
     diagnostic_event("previous_session_abnormal", status=previous_session.status, pid=previous_session.pid,
                      last_seen=previous_session.last_seen, error=previous_session.error)
 crash_recovery.write_marker(SESSION_FILE, datetime.now())
+shutdown_coordination.clear_request(SHUTDOWN_REQUEST_FILE)   # a request that predates this start is stale
+
+# ---- stop signals (Phase 15) ----
+_console_stop = threading.Event()
+_console_handler_ref = None
+
+def shutdown_requested():
+    """True when the shutdown script asked this Toolkit to stop, or the console is closing."""
+    return _console_stop.is_set() or shutdown_coordination.stop_requested(SHUTDOWN_REQUEST_FILE)
+
+def install_console_handler():
+    """On console close / logoff / system shutdown, save state before Windows ends the process.
+    Ctrl+C is left to Python (KeyboardInterrupt), which already saves state."""
+    global _console_handler_ref
+    try:
+        handler_type = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_ulong)
+
+        def handler(event):
+            if event in (2, 5, 6):            # CTRL_CLOSE, CTRL_LOGOFF, CTRL_SHUTDOWN
+                _console_stop.set()
+                try:
+                    diagnostic_event("session_stop", reason=f"console_event_{event}")
+                    save_state(state)
+                    crash_recovery.clear_marker(SESSION_FILE)
+                except Exception:
+                    pass
+                return 1
+            return 0                          # Ctrl+C / Ctrl+Break: default handling
+
+        _console_handler_ref = handler_type(handler)    # keep a reference so it is not garbage collected
+        ctypes.windll.kernel32.SetConsoleCtrlHandler(_console_handler_ref, True)
+    except Exception as exc:
+        log(f"Could not install the console-close handler ({exc}); state is still saved regularly.")
+
+install_console_handler()
 
 state = load_state(plist)
 reconnect_existing_windows(state, plist)
@@ -2013,6 +2051,7 @@ last_heartbeat = time.time()
 pass_seconds = 0.0
 
 SESSION_TOUCH_SECONDS = 30
+stopped_by_request = False
 _last_marker_touch = time.time()
 error_budget = error_classes.ErrorBudget(max_consecutive=5)
 ERROR_COOLDOWN_SECONDS = 5
@@ -2022,6 +2061,11 @@ try:
         try:
             cycle_count += 1
             pass_started = time.time()
+            if shutdown_requested():
+                log("Shutdown requested: stopping now. State is saved; Chrome windows are left for "
+                    "the shutdown script to close normally.")
+                stopped_by_request = True
+                break
             worked = False          # set when this cycle did real work; idle cycles sleep longer
             sample_resources()
             if time.time() - _last_marker_touch >= SESSION_TOUCH_SECONDS:
@@ -2123,5 +2167,14 @@ except Exception as exc:
     save_state(state)
     crash_recovery.mark_error(SESSION_FILE, datetime.now(), f"{type(exc).__name__}: {exc}")
     raise
+else:
+    # The loop was left by a stop request: save everything, release the session, exit
+    # without waiting for a key press so the shutdown script can continue.
+    save_state(state)
+    diagnostic_event("session_stop", reason="shutdown_requested")
+    crash_recovery.clear_marker(SESSION_FILE)
+    shutdown_coordination.clear_request(SHUTDOWN_REQUEST_FILE)
+    log("Toolkit stopped cleanly on request. State saved.")
 
-input("\nPress Enter to close...")
+if not stopped_by_request:
+    input("\nPress Enter to close...")
