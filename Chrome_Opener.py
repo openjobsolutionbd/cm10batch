@@ -21,6 +21,7 @@ from state_recovery import read_state_with_backup, is_valid_state_file
 from scheduler_core import first_unverified_profile, due_reset_profiles
 from profile_manager import ProcessingManager, ProcessingError
 import page_load
+import limit_detection
 
 try:
     import psutil
@@ -45,24 +46,11 @@ TARGET_URL = "https://claude.ai/new"
 # "free messages return" catches "Your free messages return at <time>" --
 # the time changes every time, so we only match the fixed part of the text.
 # Matching is case-sensitive (see text_has_limit_phrase).
-TARGET_PHRASES = [
-    "Upgrade to keep chatting",
-    "out of free",
-    "free messages return",
-    "your usage limit resets",
-    "hit your limit",
-    "reached your limit",
-    "reached your usage limit",
-    "reached the limit",
-    "out of messages",
-    "message limit",
-]
+TARGET_PHRASES = limit_detection.TARGET_PHRASES  # defined in limit_detection.py (Phase 7)
 
 # This exact Claude usage-limit banner is a high-confidence UI status message.
 # It is allowed to bypass the large-chat-page safeguard below.
-TRUSTED_LIMIT_PHRASES = [
-    "your usage limit resets",
-]
+TRUSTED_LIMIT_PHRASES = limit_detection.TRUSTED_LIMIT_PHRASES
 
 # Chrome switches added to every launch. They only take effect when this script
 # starts Chrome itself (Chrome ignores switches when it is already running), so
@@ -762,9 +750,8 @@ def window_texts(hwnd):
         return None
 
 def text_has_limit_phrase(text):
-    """Match known Claude limit messages without depending on letter case."""
-    normalized = text.casefold()
-    return any(phrase.casefold() in normalized for phrase in TARGET_PHRASES)
+    """Match known Claude limit messages (case, spacing and apostrophe tolerant)."""
+    return limit_detection.has_limit_phrase(text)
 
 def find_phrase(texts, phrases):
     if not texts:
@@ -781,6 +768,7 @@ EXTRA_NODES_AFTER_HIT = 25  # how many more control names to read once a phrase
                              # heading itself -- gets captured too
 
 _last_scan_info = (0, False, 0)
+_last_hit_node = ""   # text of the single node that matched a limit phrase in the last scan
 
 def scan_diag():
     """One-line description of the last scan, written next to every 'unreadable'
@@ -809,7 +797,8 @@ def scan_window(hwnd):
     page is frozen/empty, the result is (None, None, False) / (None, names, False)
     and callers must treat the window as UNVERIFIED, not as clear.
     Returns (hit_text_or_None, names_tuple_or_None, readable)."""
-    global _last_scan_info
+    global _last_scan_info, _last_hit_node
+    _last_hit_node = ""
     names = []
     hit_index = None
     page_nodes = 0
@@ -853,6 +842,7 @@ def scan_window(hwnd):
         return None, None, False
     _last_scan_info = (len(names), doc_seen, page_nodes)
     if hit_index is not None:
+        _last_hit_node = names[hit_index]
         return " ".join(names[hit_index:]), None, True
     readable = (page_nodes >= MIN_PAGE_NODES) if READABILITY_CHECK else True
     return None, tuple(names), readable
@@ -1269,15 +1259,24 @@ def inspect_profile_once(profile, index, state, initial_pass):
         return "failed"
 
     page_nodes = _last_scan_info[2]
-    trusted_banner = bool(hit) and any(
-        phrase.casefold() in hit.casefold() for phrase in TRUSTED_LIMIT_PHRASES
-    )
-    if hit and page_nodes > LIMIT_MAX_PAGE_NODES and not trusted_banner:
-        diagnostic_event("limit_suspected_false_positive", profile=profile, page_nodes=page_nodes)
-        log(f"[{profile}] limit-like wording found on a large page ({page_nodes} nodes); "
-            "not closing it because this may be ordinary chat text.")
-        hit = None
-        readable = True
+    if hit:
+        detection = limit_detection.classify_hit(
+            hit, matched_node=_last_hit_node, page_nodes=page_nodes,
+            max_page_nodes=LIMIT_MAX_PAGE_NODES)
+        if detection.status == limit_detection.NOT_LIMIT:
+            diagnostic_event("limit_suspected_false_positive", profile=profile,
+                             page_nodes=page_nodes, reason=detection.reason)
+            log(f"[{profile}] limit-like wording ignored ({detection.reason}, {page_nodes} nodes); "
+                "it looks like ordinary page or chat text.")
+            hit = None
+            readable = True
+        elif detection.status == limit_detection.UNCERTAIN:
+            diagnostic_event("limit_uncertain", profile=profile, page_nodes=page_nodes,
+                             reason=detection.reason, phrase=detection.phrase)
+            log(f"[{profile}] possible limit wording ('{detection.phrase}') without a reset/upgrade message; "
+                "not classifying this page yet - rechecking.")
+            hit = None
+            readable = False
 
     if not readable:
         info["unverified_since"] = info.get("unverified_since") or datetime.now()

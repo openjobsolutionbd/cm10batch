@@ -2,6 +2,24 @@
 
 All notable repository changes are recorded here. Dates use ISO format (YYYY-MM-DD).
 
+## 1.3.0 - 2026-12-18
+
+Phase 7 - Detection Reliability.
+
+### Added
+- `limit_detection.py`: the limit phrase list (now split into strong and generic phrases) and explicit verification rules. `classify_hit()` returns `limit`, `not_limit` or `uncertain`.
+- Matching tolerates case, non-breaking spaces, repeated whitespace and typographic apostrophes.
+- Generic phrases ("reached the limit", "out of messages", "message limit") need supporting reset/upgrade/try-again wording; otherwise the page is `uncertain` and stays unverified instead of being called clear or limited.
+- A phrase inside a long paragraph (over 200 characters) is treated as ordinary chat text, not a banner.
+- Diagnostic event `limit_uncertain`; `limit_suspected_false_positive` now includes the reason.
+- `tests/test_limit_detection.py`.
+
+### Changed
+- `Chrome_Opener.py` takes its phrase constants from `limit_detection.py`; the old inline large-page check is replaced by `classify_hit()` with the same 100-node threshold and trusted-banner exception.
+
+### Notes
+- Unit tests and static checks only; no Windows end-to-end validation yet.
+
 ## 1.2.0 - 2026-12-18
 
 Phase 6 - Page Load Verification.
