@@ -2,6 +2,24 @@
 
 All notable repository changes are recorded here. Dates use ISO format (YYYY-MM-DD).
 
+## 1.4.0 - 2026-12-18
+
+Phase 8 - Reset Time Validation.
+
+### Added
+- `reset_time.py`: reset-time parsing and the reopen decision, moved out of `Chrome_Opener.py` and made testable (`now` is passed in).
+- Validation: ambiguous or impossible values are rejected (bare "5:30", "13:00 PM", minutes over 59, "Feb 30", zero duration) and replaced by a flagged fallback; any reset more than 8 days ahead is rejected.
+- Date-boundary handling: next-day times across midnight, month and year end; "Jan 2" read in December means next year.
+- Saved `reopen_at` / `pending_reset_at` / `backoff_until` values that are implausibly far ahead (clock change, corrupt value) are pulled back on startup and logged.
+- `tests/test_reset_time.py`.
+
+### Fixed
+- An explicit date that had already passed (seen in logs: "Dec 18 at 2:10 AM" read at 14:35 on Dec 18) was pushed one day ahead. The profile is now rechecked after 30 minutes.
+
+### Notes
+- All times are naive local time; time-zone and daylight-saving changes are documented limitations.
+- Unit tests and static checks only; no Windows end-to-end validation yet.
+
 ## 1.3.0 - 2026-12-18
 
 Phase 7 - Detection Reliability.
