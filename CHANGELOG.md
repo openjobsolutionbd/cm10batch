@@ -2,6 +2,25 @@
 
 All notable repository changes are recorded here. Dates use ISO format (YYYY-MM-DD).
 
+## 1.5.0 - 2026-12-18
+
+Phase 9 - Smart Retry.
+
+### Added
+- `retry_policy.py`: failures are classified as temporary or permanent; every retry kind has a bounded schedule. After repeated failures a profile is parked (long pause, `NEEDS ATTENTION` log) while the other profiles continue; it gets a fresh round afterwards.
+- `schedule_retry()` and the `retry_scheduled` diagnostic event.
+- A limited window that will not close is retried at a slowing pace (10 s up to 5 min) instead of every cycle, with an attention message from the 5th failed attempt. It is never abandoned and keeps its saved reset time.
+- Escalating reporting for an unverified page (log every 5 min; `NEEDS ATTENTION` after 30 min). The profile is still never skipped.
+- A missing Chrome executable is recognised as a permanent failure.
+- `docs/RETRY_BEHAVIOR.md`, `tests/test_retry_policy.py`.
+
+### Changed
+- `locked` / `already_running` launch results no longer retry every 0.35 s cycle; they back off.
+- "Window disappeared" uses the policy (1, 2, 4 ... min) instead of a fixed 60 s.
+
+### Notes
+- Retry attempt counters are in memory only. Unit tests and static checks only; no Windows end-to-end validation yet.
+
 ## 1.4.0 - 2026-12-18
 
 Phase 8 - Reset Time Validation.

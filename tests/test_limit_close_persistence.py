@@ -6,6 +6,7 @@ it is not a real Chrome / Windows test.
 """
 import ast
 import unittest
+import retry_policy
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -19,7 +20,8 @@ def load_functions(names, namespace):
         if isinstance(node, ast.FunctionDef) and node.name in names:
             wanted.append(node)
         elif isinstance(node, ast.Assign) and any(
-                isinstance(t, ast.Name) and t.id == "CLOSE_LOG_INTERVAL_MINUTES" for t in node.targets):
+                isinstance(t, ast.Name) and t.id in ("CLOSE_LOG_INTERVAL_MINUTES", "RETRY_TEXT")
+                for t in node.targets):
             wanted.append(node)
     exec(compile(ast.Module(body=wanted, type_ignores=[]), "Chrome_Opener.py", "exec"), namespace)
 
@@ -43,8 +45,10 @@ class LimitClosePersistenceTests(unittest.TestCase):
             "compute_reopen_time": lambda hit: (self.reset_at, "test"),
             "close_window": lambda hwnd: self.close_results.pop(0),
             "scan_diag": lambda: "",
+            "retry_policy": retry_policy,
+            "diagnostic_event": lambda *a, **k: None,
         }
-        load_functions({"_log_allowed", "record_launch_success"}, self.ns)
+        load_functions({"_log_allowed", "schedule_retry", "record_launch_success"}, self.ns)
         self.info = {"hwnd": None, "reopen_at": None, "fail_count": 0, "backoff_until": None,
                      "batch_complete": False, "unverified_since": None, "pending_reset_at": None}
         self.state = {"P": self.info}
@@ -90,6 +94,23 @@ class LimitClosePersistenceTests(unittest.TestCase):
         # Each call ends with its normal save (3). The extra pre-close save for the
         # pending reset time happens once (1), not once per retry.
         self.assertEqual(len(self.saved), 3 + 1)
+
+    def test_failed_close_schedules_a_slowing_retry_and_flags_attention_after_five(self):
+        self.close_results = [False] * 6
+        for attempt in range(1, 6):
+            self.call()
+            self.assertIsNotNone(self.info["close_retry_at"])
+            self.assertEqual(self.info["retry_attempts"]["close_failed"], attempt)
+            self.info["close_fail_log_at"] = None          # let each message through for the check
+        self.assertTrue(any("NEEDS ATTENTION" in m for m in self.logs))
+        self.assertFalse(self.info["batch_complete"])
+
+    def test_successful_close_after_failures_clears_retry_counters(self):
+        self.close_results = [False, True]
+        self.call()
+        self.call()
+        self.assertEqual(self.info["retry_attempts"], {})
+        self.assertTrue(self.info["batch_complete"])
 
     def test_clear_readable_page_clears_stale_pending_time(self):
         self.info["pending_reset_at"] = self.reset_at
