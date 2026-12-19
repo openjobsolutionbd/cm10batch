@@ -21,8 +21,9 @@ CLOSING = "closing"            # limit found, reset time saved, window not close
 CLEAR = "clear"                # inspected, no limit; window stays open
 LIMITED = "limited"            # inspected, limit found; waiting for its saved reset time
 REOPENED = "reopened"          # reopened after a reset time; being re-verified
+ATTENTION = "attention"        # readable but unusable until a person acts (health_issue set)
 
-TERMINAL_OUTCOMES = {"clear", "limited", "failed", "waiting", "blocked"}
+TERMINAL_OUTCOMES = {"clear", "limited", "failed", "waiting", "blocked", "attention"}
 CONTINUING_OUTCOMES = {"unverified"}
 
 
@@ -38,6 +39,8 @@ def derive_status(info, now):
             return REOPENED
         if info.get("reopen_at") is not None:
             return LIMITED
+        if info.get("health_issue"):
+            return ATTENTION
         return CLEAR
     if info.get("pending_reset_at") is not None and has_window:
         return CLOSING

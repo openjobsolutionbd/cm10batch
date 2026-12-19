@@ -26,10 +26,15 @@ class DeriveStatusTests(unittest.TestCase):
             pm.CLEAR: info(batch_complete=True, hwnd=1),
             pm.LIMITED: info(batch_complete=True, reopen_at=NOW + timedelta(hours=2)),
             pm.REOPENED: info(batch_complete=True, hwnd=1, reopen_at=NOW),
+            pm.ATTENTION: info(batch_complete=True, hwnd=1, health_issue="login_required"),
         }
         for expected, record in cases.items():
             with self.subTest(expected=expected):
                 self.assertEqual(derive_status(record, NOW), expected)
+
+    def test_attention_profile_is_inspected_but_not_reported_as_clear(self):
+        status = derive_status(info(batch_complete=True, hwnd=1, health_issue="login_required"), NOW)
+        self.assertNotEqual(status, pm.CLEAR)
 
     def test_expired_backoff_is_pending_again(self):
         self.assertEqual(derive_status(info(backoff_until=NOW - timedelta(seconds=1)), NOW), pm.PENDING)

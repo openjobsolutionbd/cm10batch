@@ -22,6 +22,7 @@ from scheduler_core import first_unverified_profile, due_reset_profiles
 from profile_manager import ProcessingManager, ProcessingError
 import page_load
 import limit_detection
+import page_health
 import reset_time
 import retry_policy
 from chat_action_rules import select_action_candidate
@@ -409,7 +410,7 @@ def load_state(plist):
     handles finding still-open windows separately."""
     state = {p: {"hwnd": None, "reopen_at": None, "fail_count": 0, "backoff_until": None,
                  "batch_complete": False, "unverified_since": None,
-                 "pending_reset_at": None,
+                 "pending_reset_at": None, "health_issue": None,
                  "next_chat_scan_at": None, "chat_scan_completed": False,
                  "chat_scan_seen": set(), "chat_action_clicked": set()} for p in plist}
     backup_file = STATE_FILE.with_suffix(STATE_FILE.suffix + ".bak")
@@ -450,6 +451,8 @@ def load_state(plist):
         state[profile]["chat_action_clicked"] = set(x for x in clicked if isinstance(x, str)) if isinstance(clicked, list) else set()
         if info.get("next_chat_scan_at"):
             state[profile]["next_chat_scan_at"] = datetime.fromisoformat(info["next_chat_scan_at"])
+        if isinstance(info.get("health_issue"), str):
+            state[profile]["health_issue"] = info["health_issue"]
     # A saved time far in the future (system clock changed, corrupt value) would strand a
     # profile for days: pull such a value back to a sane wait and say so.
     now = datetime.now()
@@ -482,6 +485,7 @@ def save_state(state):
                 "batch_complete": bool(info.get("batch_complete", False)),
                 "pending_reset_at": (info["pending_reset_at"].isoformat()
                                      if info.get("pending_reset_at") else None),
+                "health_issue": info.get("health_issue"),
                 "next_chat_scan_at": info["next_chat_scan_at"].isoformat() if info.get("next_chat_scan_at") else None,
                 "chat_scan_completed": bool(info.get("chat_scan_completed", False)),
                 "chat_scan_seen": sorted(info.get("chat_scan_seen", set())),
@@ -821,6 +825,7 @@ EXTRA_NODES_AFTER_HIT = 25  # how many more control names to read once a phrase
                              # heading itself -- gets captured too
 
 _last_scan_info = (0, False, 0)
+_last_scan_names = ()   # every named control seen in the last scan (used for page-health checks)
 _last_hit_node = ""   # text of the single node that matched a limit phrase in the last scan
 
 def scan_diag():
@@ -850,8 +855,9 @@ def scan_window(hwnd):
     page is frozen/empty, the result is (None, None, False) / (None, names, False)
     and callers must treat the window as UNVERIFIED, not as clear.
     Returns (hit_text_or_None, names_tuple_or_None, readable)."""
-    global _last_scan_info, _last_hit_node
+    global _last_scan_info, _last_hit_node, _last_scan_names
     _last_hit_node = ""
+    _last_scan_names = ()
     names = []
     hit_index = None
     page_nodes = 0
@@ -894,6 +900,7 @@ def scan_window(hwnd):
                          traceback=traceback.format_exc(limit=3))
         return None, None, False
     _last_scan_info = (len(names), doc_seen, page_nodes)
+    _last_scan_names = tuple(names)
     if hit_index is not None:
         _last_hit_node = names[hit_index]
         return " ".join(names[hit_index:]), None, True
@@ -1253,6 +1260,17 @@ def inspect_profile_once(profile, index, state, initial_pass):
             hit = None
             readable = False
 
+    health = None
+    if not hit:
+        health = page_health.classify_page(_last_scan_names, page_nodes, window_hung=window_is_hung(hwnd))
+        if health.blocking and readable:
+            readable = False        # an error / challenge / empty page is never "clear"
+        elif health.attention:
+            record_attention(profile, info, hwnd, health, state)
+            return "attention"
+        elif health.healthy:
+            info["health_issue"] = None
+
     if not readable:
         info["unverified_since"] = info.get("unverified_since") or datetime.now()
         info["unread_start"] = info.get("unread_start") or datetime.now()
@@ -1262,7 +1280,9 @@ def inspect_profile_once(profile, index, state, initial_pass):
             attention = (" NEEDS ATTENTION: this page has been unverified for "
                          f"{waited:.0f} min; the Toolkit will not skip it." if level == 2 else "")
             log(f"[{profile}] page is not readable yet; keeping this profile open and rechecking it before "
-                f"moving on. {scan_diag()}{attention}")
+                f"moving on. {scan_diag()}{attention}"
+                + (f" Page health: {health.status} ({health.reason})."
+                   if health is not None and not health.healthy and health.status != page_health.EMPTY else ""))
         save_state(state)
         return "unverified"
 
@@ -1764,6 +1784,85 @@ def scan_chats_for_profile(profile, hwnd, info):
             user32.SetForegroundWindow(original_foreground)
 
 
+def record_attention(profile, info, hwnd, health, state):
+    """A readable page that cannot be used until a person acts (e.g. logged out).
+
+    The profile is NOT reported as clear: it is flagged with `health_issue`, its window
+    stays open, and the queue moves on so one logged-out profile cannot block the rest."""
+    info["hwnd"] = hwnd
+    info["health_issue"] = health.status
+    info["batch_complete"] = True
+    info["reopen_at"] = None
+    info["pending_reset_at"] = None
+    info["unverified_since"] = None
+    info["unreadable_first"] = None
+    info["unread_start"] = None
+    log(f"[{profile}] NEEDS ATTENTION: {health.status} ({health.reason}). This profile is not clear and cannot "
+        "be checked until you fix it; the Toolkit is moving on to the next profile.")
+    diagnostic_event("page_health_attention", profile=profile, status=health.status, reason=health.reason)
+    save_state(state)
+
+
+HEALTH_CHECK_INTERVAL_SECONDS = 60   # at most one open window is health-checked this often
+_health_confirmer = page_health.HealthConfirmer()
+_health_cursor = 0
+_last_health_check = 0.0
+
+def monitor_open_window_health(state, plist):
+    """Read-only health check of ONE already-open, already-inspected profile window.
+
+    Windows are visited in turn (one per HEALTH_CHECK_INTERVAL_SECONDS). It never launches,
+    clicks, closes or reloads anything: it only records `health_issue` and logs when a
+    problem is seen on two consecutive checks of the same window, and when it recovers.
+    A usage-limit message that appears on an open window is reported ('limit_visible') but
+    not acted on: reopening is driven only by saved reset times."""
+    global _health_cursor, _last_health_check
+    if time.time() - _last_health_check < HEALTH_CHECK_INTERVAL_SECONDS:
+        return
+    candidates = [p for p in plist
+                  if state[p].get("hwnd") is not None and state[p].get("batch_complete", False)
+                  and state[p].get("reopen_at") is None and user32.IsWindow(state[p]["hwnd"])]
+    if not candidates:
+        return
+    _last_health_check = time.time()
+    profile = candidates[_health_cursor % len(candidates)]
+    _health_cursor += 1
+    info = state[profile]
+    hwnd = info["hwnd"]
+
+    if window_is_hung(hwnd):
+        issue, reason = page_health.UNRESPONSIVE, "windows_reports_not_responding"
+    else:
+        hit, _names, readable = scan_window(hwnd)
+        detection = None
+        if hit:
+            detection = limit_detection.classify_hit(hit, matched_node=_last_hit_node,
+                                                     page_nodes=_last_scan_info[2],
+                                                     max_page_nodes=LIMIT_MAX_PAGE_NODES)
+        if detection is not None and detection.status == limit_detection.LIMIT:
+            issue, reason = page_health.LIMIT_VISIBLE, detection.reason
+        else:
+            health = page_health.classify_page(_last_scan_names, _last_scan_info[2])
+            issue = None if health.healthy else health.status
+            reason = health.reason
+
+    confirmed = _health_confirmer.confirm(profile, issue)
+    if confirmed is page_health.UNCONFIRMED:
+        return
+    if confirmed != info.get("health_issue"):
+        old = info.get("health_issue")
+        info["health_issue"] = confirmed
+        if confirmed is None:
+            log(f"[{profile}] page health recovered (was {old}).")
+        elif confirmed == page_health.LIMIT_VISIBLE:
+            log(f"[{profile}] NEEDS ATTENTION: a usage-limit message is visible on this open window "
+                f"({reason}). Not closing it automatically; reopening follows saved reset times only.")
+        else:
+            log(f"[{profile}] page health problem on an open window: {confirmed} ({reason}).")
+        diagnostic_event("page_health_change", profile=profile, previous=old, current=confirmed, reason=reason)
+        save_state(state)
+
+
 def managed_inspect(manager, profile, index, state, initial_pass):
     """Run one inspection through the processing manager, which enforces the
     one-profile-at-a-time rule and refuses a second initial inspection."""
@@ -1840,6 +1939,7 @@ try:
                 profile_index = plist.index(unverified_profile)
                 managed_inspect(manager, unverified_profile, profile_index, state, initial_pass=False)
             else:
+                monitor_open_window_health(state, plist)
                 pending_chat_scan = next(
                     (p for p in plist
                      if state[p].get("hwnd") is not None
