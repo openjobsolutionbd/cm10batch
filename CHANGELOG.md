@@ -2,6 +2,23 @@
 
 All notable repository changes are recorded here. Dates use ISO format (YYYY-MM-DD).
 
+## 1.12.0 - 2026-12-18
+
+Phase 16 - Log Rotation.
+
+### Added
+- `log_rotation.py`: atomic size-based rotation with gzip compression (the data is kept uncompressed if compression fails), bounded archives (10 files / 14 days / 30 MB, newest 2 always kept) and a per-key event throttle.
+- `Diagnostics/archive/` holds compressed history for both `events.jsonl` (rotated at 5 MB) and `activity_log.txt` (rotated at 2 MB, in addition to the existing 3-day entry cleanup).
+- Old uncompressed `events_*.jsonl` archives from earlier versions are moved into the archive and compressed automatically; archive limits are enforced hourly and at startup (`log_housekeeping` event).
+- `Analyze_Diagnostics.py --include-archive` reads the compressed history too.
+- `docs/LOG_ROTATION.md`, `tests/test_log_rotation.py`; `.gitignore` covers `Diagnostics/archive/`.
+
+### Changed
+- The routine `state_saved` event is recorded at most once per minute (immediately when a save needed a retry) instead of on every save.
+
+### Notes
+- Unit tests use real temporary files; the analyzer was also run on sample data. No Windows end-to-end validation yet.
+
 ## 1.11.0 - 2026-12-18
 
 Phase 15 - Safe Shutdown.

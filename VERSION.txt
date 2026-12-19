@@ -1,6 +1,6 @@
 Chrome Opener Toolkit
-Version: 1.11.0
-Release: Phase 15 - Safe Shutdown
+Version: 1.12.0
+Release: Phase 16 - Log Rotation
 Release date: 2026-12-18
 
 This file identifies the documented toolkit version.
