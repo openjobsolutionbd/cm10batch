@@ -47,8 +47,13 @@ def due_reset_profiles(state, plist, running_profiles, now):
     Returns a list of (profile, index) in stable profile order. Profiles that are
     already open, not yet due, in backoff, or already running are skipped. Clear
     profiles (no `reopen_at`) are never returned.
+
+    `running_profiles` may be a set or a zero-argument function returning a set. A
+    function is called only if at least one profile is otherwise due, so the (costly)
+    process scan is skipped on the many cycles where nothing is due.
     """
     due = []
+    running = None
     for idx, profile in enumerate(plist):
         info = state[profile]
         if info["hwnd"] is not None or info["reopen_at"] is None:
@@ -57,7 +62,31 @@ def due_reset_profiles(state, plist, running_profiles, now):
             continue
         if info["backoff_until"] is not None and now < info["backoff_until"]:
             continue
-        if profile in running_profiles:
+        if running is None:
+            running = running_profiles() if callable(running_profiles) else running_profiles
+        if profile in running:
             continue
         due.append((profile, idx))
     return due
+
+
+def seconds_until_next_event(state, plist, now):
+    """Seconds until the nearest scheduled time (reopen, backoff end, close retry, chat-scan
+    retry), or None when nothing is scheduled. Used only to decide how long an idle loop may sleep."""
+    best = None
+    for profile in plist:
+        info = state[profile]
+        candidates = []
+        if info.get("hwnd") is None:
+            candidates += [info.get("reopen_at"), info.get("backoff_until")]
+        else:
+            candidates += [info.get("close_retry_at")]
+            if not info.get("chat_scan_completed", False):
+                candidates.append(info.get("next_chat_scan_at"))
+        for moment in candidates:
+            if moment is None:
+                continue
+            delta = (moment - now).total_seconds()
+            delta = max(delta, 0.0)
+            best = delta if best is None else min(best, delta)
+    return best
