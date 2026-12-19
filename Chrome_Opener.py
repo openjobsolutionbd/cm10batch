@@ -22,6 +22,7 @@ from scheduler_core import first_unverified_profile, due_reset_profiles, seconds
 from profile_manager import ProcessingManager, ProcessingError
 import page_load
 import crash_recovery
+import dashboard
 import error_classes
 import limit_detection
 import log_rotation
@@ -146,6 +147,7 @@ DIAGNOSTICS_FILE = DIAGNOSTICS_DIR / "events.jsonl"
 ARCHIVE_DIR = DIAGNOSTICS_DIR / "archive"      # compressed, size/age/count-bounded history (Phase 16)
 STATE_FILE = SCRIPT_DIR / "profile_state.json"
 SHUTDOWN_REQUEST_FILE = SCRIPT_DIR / "shutdown.request"   # written by Chrome_Opener_Shut_Down.py (Phase 15)
+STATUS_FILE = SCRIPT_DIR / "status.json"   # read-only snapshot for Chrome_Opener_Dashboard.py (Phase 17)
 SESSION_FILE = SCRIPT_DIR / "session.json"   # crash-detection marker (Phase 14); removed on a normal stop
 
 pf = os.environ.get("PROGRAMFILES", "")
@@ -1962,6 +1964,36 @@ def monitor_open_window_health(state, plist):
     return True
 
 
+STATUS_WRITE_INTERVAL_SECONDS = 5
+_last_status_write = 0.0
+SESSION_STARTED = datetime.now()
+
+def _read_version():
+    try:
+        for line in (SCRIPT_DIR / "VERSION.txt").read_text(encoding="utf-8").splitlines():
+            if line.lower().startswith("version:"):
+                return line.split(":", 1)[1].strip()
+    except OSError:
+        pass
+    return "?"
+
+def write_status(app_status, force=False):
+    """Write the dashboard snapshot (status.json). Read-only for everyone else; a failure here
+    must never affect monitoring."""
+    global _last_status_write
+    if not force and time.time() - _last_status_write < STATUS_WRITE_INTERVAL_SECONDS:
+        return
+    _last_status_write = time.time()
+    try:
+        now = datetime.now()
+        snapshot = dashboard.build_snapshot(
+            plist, state, now, _read_version(), SESSION_STARTED, app_status,
+            current=manager.current, resources=_last_resource_summary, pid=os.getpid(),
+            next_event_in=seconds_until_next_event(state, plist, now))
+        dashboard.write_snapshot(STATUS_FILE, snapshot)
+    except Exception:
+        pass
+
 def managed_inspect(manager, profile, index, state, initial_pass):
     """Run one inspection through the processing manager, which enforces the
     one-profile-at-a-time rule and refuses a second initial inspection."""
@@ -2070,6 +2102,7 @@ print("\nOpening and inspecting profiles one by one. Each profile is checked onc
       "After the last profile, the initial pass will not start over. Press Ctrl+C to stop.\n")
 
 manager = ProcessingManager(plist, state)
+write_status("starting", force=True)
 cycle_count = 0
 last_heartbeat = time.time()
 pass_seconds = 0.0
@@ -2089,6 +2122,7 @@ try:
                 log("Shutdown requested: stopping now. State is saved; Chrome windows are left for "
                     "the shutdown script to close normally.")
                 stopped_by_request = True
+                write_status("stopping", force=True)
                 break
             worked = False          # set when this cycle did real work; idle cycles sleep longer
             sample_resources()
@@ -2151,6 +2185,7 @@ try:
                             managed_inspect(manager, profile, profile_index, state, initial_pass=False)
 
             pass_seconds = time.time() - pass_started
+            write_status("running" if worked else "idle")
 
             if time.time() - last_heartbeat >= HEARTBEAT_SECONDS:
                 last_heartbeat = time.time()
@@ -2183,6 +2218,7 @@ except KeyboardInterrupt:
     diagnostic_event("session_stop", reason="keyboard_interrupt")
     save_state(state)
     crash_recovery.clear_marker(SESSION_FILE)
+    write_status("stopped", force=True)
 except Exception as exc:
     fatal_info = report_error("application", exc)
     log(f"FATAL ERROR: {type(exc).__name__}: {exc}")
@@ -2190,6 +2226,7 @@ except Exception as exc:
                      traceback=traceback.format_exc())
     save_state(state)
     crash_recovery.mark_error(SESSION_FILE, datetime.now(), f"{type(exc).__name__}: {exc}")
+    write_status("error", force=True)
     raise
 else:
     # The loop was left by a stop request: save everything, release the session, exit
@@ -2198,6 +2235,7 @@ else:
     diagnostic_event("session_stop", reason="shutdown_requested")
     crash_recovery.clear_marker(SESSION_FILE)
     shutdown_coordination.clear_request(SHUTDOWN_REQUEST_FILE)
+    write_status("stopped", force=True)
     log("Toolkit stopped cleanly on request. State saved.")
 
 if not stopped_by_request:

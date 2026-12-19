@@ -7,3 +7,5 @@ __pycache__/
 shutdown.request
 shutdown.request.*.tmp
 Diagnostics/archive/
+status.json
+status.json.*.tmp
