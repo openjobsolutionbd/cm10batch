@@ -15,7 +15,7 @@ For each profile, the monitor:
 
 Only one new profile is launched for inspection at a time. If the current page cannot be read, that profile remains open and is retried; the monitor does not move on and does not treat an unreadable page as clear.
 
-A profile with no detected limit remains open. A profile with a detected limit is asked to close through the normal Windows WM_CLOSE message. Its reset time is persisted after the close succeeds. The monitor does not force-kill Chrome.
+A profile with no detected limit remains open. A profile with a detected limit is asked to close through the normal Windows WM_CLOSE message. Its reset time is saved (as `pending_reset_at`) before the close is attempted, and becomes the profile's `reopen_at` once the close succeeds. If the window cannot be closed, the reset time stays saved and the profile remains the current one until it closes. The monitor does not force-kill Chrome.
 
 ## No restart from the first profile
 
@@ -26,6 +26,10 @@ The existing state field name `batch_complete` is retained for compatibility. It
 ## Reset-time reopens
 
 Only profiles with a saved `reopen_at` time are eligible for a later reopen. When a saved reset time becomes due, the monitor opens and inspects that profile individually. A profile that is still limited is normally closed again and receives its next saved reset time. A profile that is clear remains open. These individual reset attempts never restart the initial pass.
+
+## Scheduling decisions
+
+The decisions "which profile is next", "which open profile is still unverified" and "which saved reset times are due" live in `scheduler_core.py`. It contains no Windows code and is covered by `tests/test_scheduler_core.py`.
 
 ## Restart compatibility
 

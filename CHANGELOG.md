@@ -2,6 +2,24 @@
 
 All notable repository changes are recorded here. Dates use ISO format (YYYY-MM-DD).
 
+## 1.0.10 - 2026-12-18
+
+Phase 4 hardening. The sequential workflow is unchanged.
+
+### Fixed
+- A detected reset time is now saved (`pending_reset_at`) before the window is closed. Previously, if the limited window could not be closed, the reset time was discarded and nothing was persisted.
+- A limited window that cannot be closed no longer writes the same log lines every cycle; they repeat at most every 5 minutes.
+
+### Added
+- `scheduler_core.py`: the scheduling decisions (next uninspected profile, next unverified profile, due reset reopens) moved out of the Windows-only script so they can be unit-tested. Behavior is identical to 1.0.9.
+- Tests: `tests/test_scheduler_core.py`, `tests/test_limit_close_persistence.py`, and new state-validation cases.
+- `state_recovery.py` validates the optional `pending_reset_at` field. Older state files without it remain valid.
+
+### Notes
+- `pending_reset_at` is a safety record. It does not make a profile eligible to reopen; only `reopen_at` does, and it is set after the window has closed.
+- `watch_open_windows`, `handle_limit_hit`, `nudge_windows` and `set_window_opacity` in `Chrome_Opener.py` are not called anywhere. They were left untouched; whether already-open clear profiles should be re-scanned is deferred to the page-health phase (Phase 11).
+- Verified by unit tests and static compilation only. Windows end-to-end validation with real Chrome profiles is still required.
+
 ## 1.0.9 — 2026-12-18
 
 ### Changed

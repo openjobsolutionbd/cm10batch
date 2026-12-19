@@ -1,6 +1,6 @@
 # Chrome Opener Toolkit
 
-**Current documented version:** 1.0.9  
+**Current documented version:** 1.0.10  
 **Platform:** Windows 10/11  
 **Primary browser:** Google Chrome  
 **Status:** Active development; Windows end-to-end validation is still required.
@@ -32,6 +32,9 @@ Some older documentation filenames retain the _BN suffix for compatibility, but 
 | profile_identity.py | Platform-independent stable profile identity and legacy-tag resolution helpers. |
 | tests/test_profile_identity.py | Unit tests for profile identity resolution and legacy compatibility. |
 | duplicate_profile_guard.py | Cross-process per-profile launch lock and running-profile detection helpers. |
+| scheduler_core.py | Platform-independent decisions: next uninspected profile, next unverified profile, and which saved reset times are due. |
+| tests/test_scheduler_core.py | Unit tests for the sequential scheduling decisions (stable order, no profile-count limit, clear profiles never reopened). |
+| tests/test_limit_close_persistence.py | Stub-based tests that the detected reset time is saved before closing and is kept when a window cannot be closed. |
 | state_recovery.py | Validates persisted state and safely recovers from the backup file. |
 | tests/test_duplicate_profile_guard.py | Unit tests for duplicate profile launch protection. |
 | tests/test_state_recovery.py | Unit tests for state validation, backup fallback, and preservation. |

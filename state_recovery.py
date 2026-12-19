@@ -20,7 +20,7 @@ def validate_state_document(document):
         batch_complete = info.get("batch_complete", False)
         if not isinstance(batch_complete, bool):
             raise StateValidationError(f"{profile!r}.batch_complete must be a boolean")
-        for field in ("reopen_at", "backoff_until"):
+        for field in ("reopen_at", "backoff_until", "pending_reset_at"):
             value = info.get(field)
             if value is not None:
                 if not isinstance(value, str):
