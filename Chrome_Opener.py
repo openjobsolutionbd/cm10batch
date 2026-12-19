@@ -21,6 +21,7 @@ from state_recovery import read_state_with_backup, is_valid_state_file
 from scheduler_core import first_unverified_profile, due_reset_profiles, seconds_until_next_event
 from profile_manager import ProcessingManager, ProcessingError
 import page_load
+import crash_recovery
 import error_classes
 import limit_detection
 import page_health
@@ -140,6 +141,7 @@ LOG_FILE = SCRIPT_DIR / "activity_log.txt"
 DIAGNOSTICS_DIR = SCRIPT_DIR / "Diagnostics"
 DIAGNOSTICS_FILE = DIAGNOSTICS_DIR / "events.jsonl"
 STATE_FILE = SCRIPT_DIR / "profile_state.json"
+SESSION_FILE = SCRIPT_DIR / "session.json"   # crash-detection marker (Phase 14); removed on a normal stop
 
 pf = os.environ.get("PROGRAMFILES", "")
 pfx86 = os.environ.get("PROGRAMFILES(X86)", "")
@@ -1958,8 +1960,41 @@ diagnostic_event("session_start", python=platform.python_version(), windows=plat
 log(f"Detected profiles={len(plist)}. Each profile will be opened and inspected individually, "
     "in order, exactly once during the initial pass.")
 
+def _is_toolkit_process(pid):
+    """True when `pid` is a live process running Chrome_Opener.py (not a reused pid)."""
+    try:
+        cmdline = psutil.Process(pid).cmdline()
+    except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+        return False
+    return any(os.path.basename(part).lower() == "chrome_opener.py" for part in cmdline)
+
+previous_session = crash_recovery.inspect_previous_session(SESSION_FILE, _is_toolkit_process)
+if previous_session.status == "running":
+    log(f"Another Chrome Opener Toolkit instance is already running (pid {previous_session.pid}, "
+        f"last seen {previous_session.last_seen}). This one will not start, so the two cannot "
+        "overwrite each other's state or process the same profile twice.")
+    diagnostic_event("second_instance_refused", pid=previous_session.pid)
+    input("\nPress Enter to close...")
+    raise SystemExit(1)
+if previous_session.status in ("crashed", "errored"):
+    how = ("stopped itself after an error: " + previous_session.error) if previous_session.status == "errored" \
+        else "ended unexpectedly (crash, power loss or closed window)"
+    log(f"The previous session {how}; it was last seen at {previous_session.last_seen}. "
+        "Saved state is being restored and unfinished work will resume without restarting the initial pass.")
+    diagnostic_event("previous_session_abnormal", status=previous_session.status, pid=previous_session.pid,
+                     last_seen=previous_session.last_seen, error=previous_session.error)
+crash_recovery.write_marker(SESSION_FILE, datetime.now())
+
 state = load_state(plist)
 reconnect_existing_windows(state, plist)
+recovery = crash_recovery.recover_interrupted_operations(state, plist)
+for action in recovery.actions:
+    log(f"[{action.profile}] recovery: {action.kind} - {action.detail}.")
+    diagnostic_event("recovery_action", profile=action.profile, kind=action.kind, detail=action.detail)
+log(f"Startup state: inspected {recovery.inspected}/{recovery.total}, waiting for reset "
+    f"{recovery.waiting_for_reset}, pending {recovery.pending}"
+    + (f"; the initial pass resumes at {recovery.next_pending} (it does not restart)." if recovery.next_pending
+       else "; the initial pass is already complete."))
 if chrome_processes():
     log("NOTE: Chrome was already running when this script started. Chrome ignores the page-reading "
         "switches in that case, so some windows may stay unreadable. Existing windows will be checked "
@@ -1977,6 +2012,8 @@ cycle_count = 0
 last_heartbeat = time.time()
 pass_seconds = 0.0
 
+SESSION_TOUCH_SECONDS = 30
+_last_marker_touch = time.time()
 error_budget = error_classes.ErrorBudget(max_consecutive=5)
 ERROR_COOLDOWN_SECONDS = 5
 
@@ -1987,6 +2024,9 @@ try:
             pass_started = time.time()
             worked = False          # set when this cycle did real work; idle cycles sleep longer
             sample_resources()
+            if time.time() - _last_marker_touch >= SESSION_TOUCH_SECONDS:
+                _last_marker_touch = time.time()
+                crash_recovery.touch_marker(SESSION_FILE, datetime.now())
 
             if display_to_folders and cycle_count % IDENTIFY_MANUAL_EVERY_N_CYCLES == 0:
                 if identify_manual_windows(state, plist, display_to_folders):
@@ -2074,12 +2114,14 @@ except KeyboardInterrupt:
     log("Session stopped by user (Ctrl+C).")
     diagnostic_event("session_stop", reason="keyboard_interrupt")
     save_state(state)
+    crash_recovery.clear_marker(SESSION_FILE)
 except Exception as exc:
     fatal_info = report_error("application", exc)
     log(f"FATAL ERROR: {type(exc).__name__}: {exc}")
     diagnostic_event("fatal_exception", error=repr(exc), category=fatal_info.category,
                      traceback=traceback.format_exc())
     save_state(state)
+    crash_recovery.mark_error(SESSION_FILE, datetime.now(), f"{type(exc).__name__}: {exc}")
     raise
 
 input("\nPress Enter to close...")

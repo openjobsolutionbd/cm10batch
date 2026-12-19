@@ -1,6 +1,6 @@
 # Chrome Opener Toolkit
 
-**Current documented version:** 1.9.0  
+**Current documented version:** 1.10.0  
 **Platform:** Windows 10/11  
 **Primary browser:** Google Chrome  
 **Status:** Active development; Windows end-to-end validation is still required.
@@ -54,6 +54,8 @@ Some older documentation filenames retain the _BN suffix for compatibility, but 
 | tests/test_error_classes.py | Unit tests for error classification. |
 | resource_monitor.py | Phase 13 resource findings (sustained CPU/RAM/memory patterns) and adaptive idle sleep. |
 | tests/test_resource_monitor.py | Unit tests for resource monitoring and scheduler timing helpers. |
+| crash_recovery.py | Phase 14 session marker, second-instance guard and startup repair of interrupted operations. |
+| tests/test_crash_recovery.py | Unit tests for crash detection and recovery. |
 | state_recovery.py | Validates persisted state and safely recovers from the backup file. |
 | chat_action_rules.py | Platform-independent contextual matching rules for Continue / Try again controls. |
 | tests/test_chat_action_rules.py | Unit tests for exact labels, context, control type, and page geometry. |

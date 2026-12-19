@@ -1,0 +1,6 @@
+# Runtime files that must never be committed (added in 1.10.0)
+session.json
+session.json.*.tmp
+profile_state.json.*.tmp
+__pycache__/
+*.pyc
