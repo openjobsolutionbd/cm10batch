@@ -20,6 +20,7 @@ from duplicate_profile_guard import ProfileLaunchLock, running_profile_folders
 from state_recovery import read_state_with_backup, is_valid_state_file
 from scheduler_core import first_unverified_profile, due_reset_profiles
 from profile_manager import ProcessingManager, ProcessingError
+import page_load
 
 try:
     import psutil
@@ -208,6 +209,8 @@ user32.SetWindowPos.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, 
                                 ctypes.c_int, ctypes.c_int, ctypes.c_uint]
 user32.SetWindowPos.restype = ctypes.c_bool
 user32.GetForegroundWindow.restype = ctypes.c_void_p
+user32.IsHungAppWindow.argtypes = [ctypes.c_void_p]
+user32.IsHungAppWindow.restype = ctypes.c_bool
 
 # ---------- logging + persistence ----------
 
@@ -952,36 +955,60 @@ def compute_reopen_time(hit_text):
                      reopen_at=chosen.isoformat())
     return (chosen, f"message said {matched_str}, treated as tomorrow")
 
+def window_is_hung(hwnd):
+    """True when Windows reports the browser window as not responding."""
+    try:
+        return bool(user32.IsHungAppWindow(hwnd))
+    except Exception:
+        return False
+
+PAGE_LOAD_HARD_CAP_SECONDS = 120   # longest total wait for a slow page that is still progressing
+PAGE_LOAD_PROGRESS_WINDOW_SECONDS = 10
+
 def wait_for_page_or_limit(hwnd, stable_reads_required=2,
                             poll_seconds=0.3, max_wait_seconds=30):
-    """Polls the window's rendered content instead of guessing a fixed
-    delay. Returns (hit_text, readable).
+    """Polls the window's rendered content instead of guessing a fixed delay.
+    Returns (hit_text, readable).
     - (text, True): a limit phrase was found.
     - (None, True): the page was READ, its content stopped changing, and no
       limit phrase is on it -> genuinely clear.
-    - (None, False): the page could never be read (UI Automation failed, page
-      frozen/empty, window vanished) within max_wait_seconds -> UNVERIFIED.
-      This must not be treated as "clear"."""
-    last_signature = None
-    stable_streak = 0
-    last_readable = False
-    started = time.time()
-    while time.time() - started < max_wait_seconds:
-        if not user32.IsWindow(hwnd):
-            return None, False
-        hit, names, readable = scan_window(hwnd)
-        if hit:
+    - (None, False): the page was never verified (unreadable, still changing at
+      the wait limit, window not responding, window vanished) -> UNVERIFIED.
+      This must never be treated as "clear".
+    A slow page that is still visibly progressing gets extra time (see page_load.py)."""
+    verifier = page_load.PageLoadVerifier(
+        stable_reads_required=stable_reads_required, base_wait=max_wait_seconds,
+        progress_window=PAGE_LOAD_PROGRESS_WINDOW_SECONDS, hard_cap=PAGE_LOAD_HARD_CAP_SECONDS)
+    slow_reported = False
+    while True:
+        alive = bool(user32.IsWindow(hwnd))
+        hit = None
+        readable = False
+        names = None
+        hung = False
+        if alive:
+            hung = window_is_hung(hwnd)
+            if not hung:
+                hit, names, readable = scan_window(hwnd)
+        decision = verifier.observe(time.time(), alive, hit, readable, names, window_hung=hung)
+        if decision.status == page_load.LIMIT:
             return hit, True
-        last_readable = readable
-        if readable and names is not None and names == last_signature:
-            stable_streak += 1
-        else:
-            stable_streak = 0
-        last_signature = names
-        if stable_streak >= stable_reads_required:
+        if decision.status == page_load.CLEAR:
+            if decision.slow:
+                diagnostic_event("page_load_slow_but_verified", hwnd=int(hwnd), elapsed=round(decision.elapsed, 1))
             return None, True
+        if decision.status == page_load.WINDOW_GONE:
+            return None, False
+        if decision.status == page_load.TIMEOUT:
+            diagnostic_event("page_load_timeout", hwnd=int(hwnd), reason=decision.reason,
+                             elapsed=round(decision.elapsed, 1))
+            return None, False
+        if decision.slow and not slow_reported:
+            slow_reported = True
+            diagnostic_event("page_load_slow", hwnd=int(hwnd), reason=decision.reason,
+                             elapsed=round(decision.elapsed, 1))
+            log(f"Page is loading slowly (still changing after {decision.elapsed:.0f}s); waiting longer before inspecting.")
         time.sleep(poll_seconds)
-    return None, last_readable
 
 def close_window(hwnd, poll_interval=0.1, wm_close_wait=2.0):
     """Request a normal close; never activate the window or answer prompts."""

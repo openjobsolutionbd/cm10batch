@@ -1,6 +1,6 @@
 Chrome Opener Toolkit
-Version: 1.1.0
-Release: Phase 5 - Smart Profile Processing Manager
+Version: 1.2.0
+Release: Phase 6 - Page Load Verification
 Release date: 2026-12-18
 
 This file identifies the documented toolkit version.

@@ -2,6 +2,23 @@
 
 All notable repository changes are recorded here. Dates use ISO format (YYYY-MM-DD).
 
+## 1.2.0 - 2026-12-18
+
+Phase 6 - Page Load Verification.
+
+### Fixed
+- A page that was readable but never became stable within 30 seconds was treated as clear. It is now unverified and the profile is rechecked before moving on.
+
+### Added
+- `page_load.py` (`PageLoadVerifier`): explicit page-load decisions - limit, clear (readable + 2 identical reads), waiting, timeout (unverified), window gone.
+- Slow-connection handling: the wait is extended (up to 120 s total) while the page is still visibly changing; frozen or blank pages are not extended.
+- Detection of a not-responding browser window (`IsHungAppWindow`); such a window is never verified.
+- Diagnostic events `page_load_slow`, `page_load_slow_but_verified`, `page_load_timeout`.
+- `docs/PAGE_LOAD_VERIFICATION.md`, `tests/test_page_load.py`.
+
+### Notes
+- Unit tests (simulated polls) and static checks only; no Windows end-to-end validation yet.
+
 ## 1.1.0 - 2026-12-18
 
 Phase 5 - Smart Profile Processing Manager. The sequential workflow is unchanged.
