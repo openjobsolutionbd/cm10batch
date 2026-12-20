@@ -29,6 +29,10 @@ Keep the Python scripts, helper modules, tests, profile_state.json, and activity
 
 Closing existing Chrome windows before starting is recommended because Chrome may ignore new command-line flags when an existing Chrome process is already running.
 
+Only one monitor can run at a time. If you start a second copy it refuses to start and says so in the log. If the previous run ended unexpectedly (crash, power loss), the log says so on the next start and the saved state is restored; the initial pass continues where it stopped instead of starting over.
+
+To watch progress without disturbing anything, open a second console and run `py Chrome_Opener_Dashboard.py --watch` (see Dashboard).
+
 ## 4. Close Chrome
 
 Run `py Chrome_Opener_Close_All.py`. The utility sends a normal close request to visible windows belonging to the target Chrome executable. It does not automatically answer save or confirmation dialogs.
@@ -40,6 +44,7 @@ If a dialog remains, review it yourself and choose the appropriate action.
 Run `py Chrome_Opener_Shut_Down.py` only after saving your work.
 
 The utility:
+- First asks a running monitor to save its state and stop (it waits up to 150 seconds and cancels the shutdown, forcing nothing, if the monitor does not stop).
 - Requests normal closure of target Chrome windows.
 - Cancels the operation if a visible target Chrome window remains after the timeout.
 - Attempts to remove eligible temporary files older than 24 hours from the verified current-user Temp directory.
@@ -87,3 +92,25 @@ A visible Chrome window may still be open, or another Windows application may bl
 The diagnostic logger is designed not to store the full text of web pages or chats. Diagnostic records may still contain profile labels, window handles, timestamps, event names, and error details. Review logs before sharing them.
 
 Do not share browser profile folders, cookies, authentication files, or personal documents when reporting an issue.
+
+## 9. Watching Progress (Dashboard)
+
+`py Chrome_Opener_Dashboard.py` prints a table once; `py Chrome_Opener_Dashboard.py --watch` refreshes every 3 seconds (Ctrl+C to leave). It is read-only. It shows the application status, the current profile, totals, one row per profile (status, window open, saved reset or retry time, notes) and the list of pending or failed operations. If the data is more than 30 seconds old it says the Toolkit is not responding or not running. See the Dashboard document.
+
+## 10. Messages That Need Your Attention
+
+| Log message | Meaning | What to do |
+|---|---|---|
+| `NEEDS ATTENTION: login_required` | the profile is logged out of Claude | log in in that window; the Toolkit has moved on and does not count it as clear |
+| `NEEDS ATTENTION: ... window could not be closed` | a limited window ignores the normal close request | close that window yourself; its reset time is already saved |
+| `page is not readable yet ... NEEDS ATTENTION` (30 min) | a page cannot be verified | check that window (error page, stuck load); the Toolkit will not skip it |
+| `page health problem on an open window` | an already-checked window shows an error or is not responding | look at the window |
+| `a usage-limit message is visible on this open window` | a limit appeared later; nothing was closed automatically | decide yourself; reopening follows saved reset times only |
+| `failed to open ... retry after N min` / `NEEDS ATTENTION ... Pausing retries` | Chrome could not open the profile; after several failures the profile pauses for hours while others continue | check that profile and Chrome |
+| `RESOURCE WARNING` | sustained high CPU/RAM or memory growth | informational; nothing is closed or throttled |
+| `The previous session ended unexpectedly` | the last run crashed or lost power | informational; state was restored |
+| `Another Chrome Opener Toolkit instance is already running` | a second copy was started | use the one that is running |
+
+## 11. Health Check
+
+`py Health_Check.py` is a read-only self-check: version and document consistency, forbidden patterns (force-kill, AI libraries, fixed profile limits), compilation, the unit-test suite, and whether your saved state files are valid. It prints PASS / WARN / FAIL and always reminds you that real Chrome behavior is only tested by using it.

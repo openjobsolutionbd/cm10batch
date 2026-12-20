@@ -2,6 +2,24 @@
 
 All notable repository changes are recorded here. Dates use ISO format (YYYY-MM-DD).
 
+## 1.14.0 - 2026-12-18
+
+Phase 18 - Final Health Check and release.
+
+### Added
+- `Health_Check.py`: read-only self-check (version and document consistency, README file table and links, forbidden patterns such as force-kill / AI libraries / fixed profile limits / merge conflict markers, syntax, unit tests, saved state validity). Exit code 1 on any failure. It always states that real Windows + Chrome behavior is not covered.
+- `tests/test_workflow_simulation.py`: a 120-profile simulation on a fake clock using the real scheduler, processing manager, retry policy and idle-sleep modules. It asserts the sequential-workflow invariants: no switch away from an unverified profile, each profile completes its initial inspection once, clear profiles are never inspected again, limited profiles reopen individually and only after their reset time, a failing profile never blocks the queue and is backed off then parked, resume after a restart does not restart the pass.
+- `tests/test_health_check.py`, including a test that the shipped repository passes the static checks.
+- `docs/ARCHITECTURE.md` (full technical overview for another developer), `docs/USER_GUIDE_BN.md` (Bengali user guide), new sections in `docs/USER_GUIDE.md` (dashboard, attention messages, health check, shutdown order).
+
+### Changed
+- README rewritten: every document linked, complete file table checked by `Health_Check.py`, current quick start, honest testing status.
+- `README_BN.txt` now points to the Bengali guide.
+- Removed an unused import from `tests/test_duplicate_profile_guard.py`; `pyflakes` is clean for all project files and tests.
+
+### Notes
+- Whole-repository audit of Phases 1-17 found no regression. Remaining known limitation: nothing has been validated on real Windows + Chrome (see `docs/ARCHITECTURE.md`, section 10).
+
 ## 1.13.0 - 2026-12-18
 
 Phase 17 - Dashboard.
