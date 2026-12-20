@@ -1,6 +1,6 @@
 # Chrome Opener Toolkit
 
-**Current documented version:** 1.14.0  
+**Current documented version:** 1.14.1  
 **Platform:** Windows 10/11  
 **Primary browser:** Google Chrome  
 **Status:** Active development; Windows end-to-end validation is still required.
@@ -13,6 +13,7 @@ Chrome Opener Toolkit opens and monitors selected Chrome profiles, detects known
 
 - [User Guide (English)](docs/USER_GUIDE.md) — installation, setup, normal operation, and troubleshooting.
 - [ইউজার গাইড (বাংলা)](docs/USER_GUIDE_BN.md) — সহজ ভাষায় ব্যবহারবিধি, সমস্যা হলে কী করবেন।
+- [প্রকল্পের অবস্থা (বাংলা)](docs/PROJECT_STATUS_BN.md) — কী সমস্যা ছিল, কী ঠিক হয়েছে, কী বাকি, আসল পিসিতে পরীক্ষা কেন দরকার।
 - [Architecture](docs/ARCHITECTURE.md) — modules, execution flow, state, configuration, testing, known limitations. Start here if you are a developer.
 - [Profile Identity Protection](docs/PROFILE_IDENTITY.md) — stable window identity and legacy-tag compatibility.
 - [Duplicate Profile Protection](docs/DUPLICATE_PROFILE_PROTECTION.md) — detects existing profile windows and coordinates concurrent launches.

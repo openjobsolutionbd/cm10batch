@@ -1,6 +1,6 @@
 Chrome Opener Toolkit
-Version: 1.14.0
-Release: Phase 18 - Final Health Check
-Release date: 2026-12-18
+Version: 1.14.1
+Release: Documentation update - project status in plain Bengali
+Release date: 2026-12-20
 
 This file identifies the documented toolkit version.
