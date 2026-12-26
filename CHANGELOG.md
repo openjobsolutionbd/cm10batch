@@ -2,6 +2,23 @@
 
 All notable repository changes are recorded here. Dates use ISO format (YYYY-MM-DD).
 
+## 1.9.0 - 2026-12-18
+
+Phase 13 - Resource Monitoring.
+
+### Added
+- `resource_monitor.py`: sustained-pattern findings for system CPU/RAM, Toolkit memory/growth/CPU and Chrome memory growth; one report per condition (repeated at most every 30 minutes) and a recovery message. Observation only - nothing is terminated or throttled.
+- `sample_resources()` (every 30 s) and a resource summary in the heartbeat line; events `resource_finding` and `resource_recovered`.
+- Adaptive idle sleep: idle cycles sleep 1-5 s (aiming at the next scheduled event) instead of polling every 0.35 s.
+- `scheduler_core.seconds_until_next_event()`.
+- `docs/RESOURCE_MONITORING.md`, `tests/test_resource_monitor.py`.
+
+### Changed
+- The Chrome process list is walked only when a saved reset time is actually due (previously every cycle after the initial pass).
+
+### Notes
+- Thresholds are untuned defaults. Unit tests only; no Windows end-to-end validation yet.
+
 ## 1.8.0 - 2026-12-18
 
 Phase 12 - Error Classification.

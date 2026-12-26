@@ -18,13 +18,14 @@ from profile_identity import (
 )
 from duplicate_profile_guard import ProfileLaunchLock, running_profile_folders
 from state_recovery import read_state_with_backup, is_valid_state_file
-from scheduler_core import first_unverified_profile, due_reset_profiles
+from scheduler_core import first_unverified_profile, due_reset_profiles, seconds_until_next_event
 from profile_manager import ProcessingManager, ProcessingError
 import page_load
 import error_classes
 import limit_detection
 import page_health
 import reset_time
+import resource_monitor
 import retry_policy
 from chat_action_rules import select_action_candidate
 
@@ -269,6 +270,53 @@ def report_error(subject, error, context=None, **details):
     log(f"[{subject}] {info.category.upper()} ERROR ({info.code}): {info.summary}"
         f"{' - ' + detail if detail else ''} -> recovery: {info.recovery}.")
     return info
+
+RESOURCE_MONITOR_INTERVAL_SECONDS = 30   # how often the (cheap) resource sample is taken
+IDLE_SLEEP_MAX_SECONDS = 5.0             # longest sleep of an idle cycle (Ctrl+C still reacts within this)
+_resource_monitor = resource_monitor.ResourceMonitor()
+_resource_reporter = resource_monitor.FindingReporter()
+_last_resource_sample = 0.0
+_last_resource_summary = "resources: not sampled yet"
+_own_process = None
+
+def sample_resources():
+    """Take one resource sample (system load, this Toolkit, Chrome) and report abnormal
+    patterns. Observation only: nothing is ever terminated or throttled by force."""
+    global _last_resource_sample, _last_resource_summary, _own_process
+    if time.time() - _last_resource_sample < RESOURCE_MONITOR_INTERVAL_SECONDS:
+        return
+    _last_resource_sample = time.time()
+    try:
+        if _own_process is None:
+            _own_process = psutil.Process()
+            _own_process.cpu_percent(None)          # first call only primes the counter
+            psutil.cpu_percent(None)
+            return
+        chrome_rss = 0
+        for p in psutil.process_iter(["name", "exe", "memory_info"]):
+            try:
+                if ((p.info.get("name") or "").lower() == "chrome.exe"
+                        and is_target_executable(p.info.get("exe")) and p.info.get("memory_info")):
+                    chrome_rss += p.info["memory_info"].rss
+            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                pass
+        sample = resource_monitor.ResourceSample(
+            cpu=psutil.cpu_percent(None), ram=psutil.virtual_memory().percent,
+            own_rss_mb=_own_process.memory_info().rss / 1048576,
+            own_cpu=_own_process.cpu_percent(None), chrome_rss_mb=chrome_rss / 1048576)
+    except Exception as exc:
+        report_error("resources", exc)
+        return
+    _resource_monitor.add(sample)
+    _last_resource_summary = (f"CPU={sample.cpu:.0f}%, RAM={sample.ram:.0f}%, Toolkit={sample.own_rss_mb:.0f} MB, "
+                              f"Chrome={sample.chrome_rss_mb:.0f} MB")
+    report, recovered = _resource_reporter.update(_resource_monitor.findings(), time.time())
+    for key, message in report:
+        log(f"RESOURCE WARNING ({key}): {message}. Observation only - nothing is closed or throttled.")
+        diagnostic_event("resource_finding", key=key, message=message, summary=_last_resource_summary)
+    for key in recovered:
+        log(f"Resource condition cleared ({key}).")
+        diagnostic_event("resource_recovered", key=key)
 
 def resources_safe_for_launch():
     """Sample system load once before a launch; never block the monitoring loop.
@@ -1834,12 +1882,12 @@ def monitor_open_window_health(state, plist):
     not acted on: reopening is driven only by saved reset times."""
     global _health_cursor, _last_health_check
     if time.time() - _last_health_check < HEALTH_CHECK_INTERVAL_SECONDS:
-        return
+        return False
     candidates = [p for p in plist
                   if state[p].get("hwnd") is not None and state[p].get("batch_complete", False)
                   and state[p].get("reopen_at") is None and user32.IsWindow(state[p]["hwnd"])]
     if not candidates:
-        return
+        return False
     _last_health_check = time.time()
     profile = candidates[_health_cursor % len(candidates)]
     _health_cursor += 1
@@ -1864,7 +1912,7 @@ def monitor_open_window_health(state, plist):
 
     confirmed = _health_confirmer.confirm(profile, issue)
     if confirmed is page_health.UNCONFIRMED:
-        return
+        return True
     if confirmed != info.get("health_issue"):
         old = info.get("health_issue")
         info["health_issue"] = confirmed
@@ -1878,6 +1926,7 @@ def monitor_open_window_health(state, plist):
         diagnostic_event("page_health_change", profile=profile, previous=old, current=confirmed, reason=reason,
                          category=error_classes.classify_event(confirmed).category if confirmed else None)
         save_state(state)
+    return True
 
 
 def managed_inspect(manager, profile, index, state, initial_pass):
@@ -1936,6 +1985,8 @@ try:
         try:
             cycle_count += 1
             pass_started = time.time()
+            worked = False          # set when this cycle did real work; idle cycles sleep longer
+            sample_resources()
 
             if display_to_folders and cycle_count % IDENTIFY_MANUAL_EVERY_N_CYCLES == 0:
                 if identify_manual_windows(state, plist, display_to_folders):
@@ -1946,11 +1997,13 @@ try:
             if manager.current is not None:
                 # A profile whose page is still unverified always stays the current one.
                 current = manager.current
+                worked = True
                 managed_inspect(manager, current, plist.index(current), state,
                                 initial_pass=not state[current].get("batch_complete", False))
             elif pending_profile is not None:
                 profile_index = plist.index(pending_profile)
                 if resources_safe_for_launch() or state[pending_profile].get("hwnd") is not None:
+                    worked = True
                     managed_inspect(manager, pending_profile, profile_index, state, initial_pass=True)
             else:
                 # The first pass is complete. Finish verifying any reset-reopened
@@ -1958,9 +2011,10 @@ try:
                 unverified_profile = first_unverified_profile(plist, state)
                 if unverified_profile is not None:
                     profile_index = plist.index(unverified_profile)
+                    worked = True
                     managed_inspect(manager, unverified_profile, profile_index, state, initial_pass=False)
                 else:
-                    monitor_open_window_health(state, plist)
+                    worked = monitor_open_window_health(state, plist) or worked
                     pending_chat_scan = next(
                         (p for p in plist
                          if state[p].get("hwnd") is not None
@@ -1971,6 +2025,7 @@ try:
                         None
                     )
                     if pending_chat_scan is not None:
+                        worked = True
                         scan_hwnd = state[pending_chat_scan]["hwnd"]
                         completed = scan_chats_for_profile(pending_chat_scan, scan_hwnd, state[pending_chat_scan])
                         state[pending_chat_scan]["chat_scan_completed"] = bool(completed)
@@ -1980,10 +2035,11 @@ try:
                         save_state(state)
                     # Only profiles with a saved reset time may reopen; never cycle
                     # back through clear profiles from the start.
-                    due = due_reset_profiles(state, plist, running_profile_names(), datetime.now())
+                    due = due_reset_profiles(state, plist, running_profile_names, datetime.now())
                     if due:
                         profile, profile_index = due[0]
                         if resources_safe_for_launch():
+                            worked = True
                             managed_inspect(manager, profile, profile_index, state, initial_pass=False)
 
             pass_seconds = time.time() - pass_started
@@ -1995,12 +2051,15 @@ try:
                 waiting = by_status.get("limited", 0)
                 log(f"Heartbeat: inspected={summary['inspected']}/{summary['detected']}, open={open_window_count(state)}, "
                     f"waiting for reset={waiting}, pending={summary['pending']}, "
-                    f"current={summary['current'] or '-'}, last inspection={pass_seconds:.1f}s.")
+                    f"current={summary['current'] or '-'}, last inspection={pass_seconds:.1f}s. "
+                    f"{_last_resource_summary}.")
 
             print(f"\r  Last check: {datetime.now():%H:%M:%S}  inspected="
                   f"{sum(1 for p in plist if state[p].get('batch_complete', False))}/{len(plist)}  "
                   f"open={open_window_count(state)}   ", end="", flush=True)
-            time.sleep(CHECK_INTERVAL_SECONDS)
+            time.sleep(resource_monitor.adaptive_sleep(
+                worked, seconds_until_next_event(state, plist, datetime.now()),
+                base=CHECK_INTERVAL_SECONDS, idle_max=IDLE_SLEEP_MAX_SECONDS))
         except Exception as cycle_exc:
             # Recoverable errors (UI Automation, file I/O, ...) must not end a long unattended run:
             # classify, wait briefly and go on - but only a bounded number in a row. Bugs and
