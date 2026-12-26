@@ -107,6 +107,12 @@ class StateRecoveryTests(unittest.TestCase):
                            "fail_count": 0, "batch_complete": True}}
         self.assertEqual(validate_state_document(old), old)
 
+    def test_health_issue_must_be_a_string_or_null(self):
+        validate_state_document({"Default": {"health_issue": "login_required"}})
+        validate_state_document({"Default": {"health_issue": None}})
+        with self.assertRaises(StateValidationError):
+            validate_state_document({"Default": {"health_issue": 5}})
+
 
 if __name__ == "__main__":
     unittest.main()

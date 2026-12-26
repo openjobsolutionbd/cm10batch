@@ -1,6 +1,6 @@
 Chrome Opener Toolkit
-Version: 1.6.0
-Release: Phase 10 - Continue / Try Again Detection
+Version: 1.7.0
+Release: Phase 11 - Page Health Monitoring
 Release date: 2026-12-18
 
 This file identifies the documented toolkit version.

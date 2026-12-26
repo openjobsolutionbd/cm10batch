@@ -2,6 +2,23 @@
 
 All notable repository changes are recorded here. Dates use ISO format (YYYY-MM-DD).
 
+## 1.7.0 - 2026-12-18
+
+Phase 11 - Page Health Monitoring.
+
+### Fixed
+- A browser error page, security challenge or empty page with no limit text could end up classified as clear. Such pages are now unverified and re-read.
+- A logged-out profile (login page) was classified as clear. It is now flagged `login_required` (`health_issue`), not reported as clear, and no longer needs to block the queue.
+
+### Added
+- `page_health.py`: deterministic health classification (network error, browser error, security challenge, not responding, empty, login required) separate from usage-limit detection.
+- Read-only monitoring of open, already-inspected windows, one window per minute in turn; a problem is recorded only after two consecutive sightings; recovery is logged. A limit message visible on an open window is reported (`limit_visible`) but not acted on.
+- Persisted optional `health_issue`; the processing manager reports an `attention` status.
+- `docs/PAGE_HEALTH_MONITORING.md`, `tests/test_page_health.py`, `tests/test_page_health_integration.py`.
+
+### Notes
+- Unit and stub tests only; no Windows end-to-end validation yet.
+
 ## 1.6.0 - 2026-12-18
 
 Phase 10 - Continue / Try Again Detection (integrated).

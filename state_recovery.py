@@ -20,6 +20,9 @@ def validate_state_document(document):
         batch_complete = info.get("batch_complete", False)
         if not isinstance(batch_complete, bool):
             raise StateValidationError(f"{profile!r}.batch_complete must be a boolean")
+        health_issue = info.get("health_issue")
+        if health_issue is not None and not isinstance(health_issue, str):
+            raise StateValidationError(f"{profile!r}.health_issue must be a string or null")
         chat_scan_completed = info.get("chat_scan_completed", False)
         if not isinstance(chat_scan_completed, bool):
             raise StateValidationError(f"{profile!r}.chat_scan_completed must be a boolean")
