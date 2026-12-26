@@ -2,6 +2,22 @@
 
 All notable repository changes are recorded here. Dates use ISO format (YYYY-MM-DD).
 
+## 1.10.0 - 2026-12-18
+
+Phase 14 - Crash Recovery.
+
+### Added
+- `crash_recovery.py`: a `session.json` marker (atomic, refreshed every 30 s, removed on a normal stop) that distinguishes a crash, a stop after an error, a normal stop and a running instance.
+- Second-instance guard: a second Toolkit refuses to start while another is alive, so two instances cannot overwrite each other's state or process the same profile twice.
+- Startup repair: a limited profile whose reset time was saved but whose close was never recorded is finished (not relaunched before its reset time) when its window is gone, or re-closed normally when the window is still open.
+- Startup log line states the resume position; the initial pass is never restarted and finished profiles are never re-inspected.
+- Events `previous_session_abnormal`, `second_instance_refused`, `recovery_action`.
+- `.gitignore` for `session.json`, temp files and caches. (Existing tracked runtime files were left untouched.)
+- `docs/CRASH_RECOVERY.md`, `tests/test_crash_recovery.py`.
+
+### Notes
+- Unit tests only; no real crash has been exercised on Windows.
+
 ## 1.9.0 - 2026-12-18
 
 Phase 13 - Resource Monitoring.
