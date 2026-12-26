@@ -3,6 +3,7 @@ import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import error_classes
 import retry_policy as rp
 from retry_policy import PERMANENT, TEMPORARY, classify_failure, decide_retry, unverified_level
 
@@ -83,6 +84,7 @@ class ScheduleRetryTests(unittest.TestCase):
         self.logs, self.events, self.saves = [], [], []
         self.state = {"P": {"fail_count": 0, "backoff_until": None}}
         self.ns = {"datetime": datetime, "timedelta": timedelta, "retry_policy": rp,
+                   "error_classes": error_classes,
                    "log": self.logs.append,
                    "diagnostic_event": lambda event, **k: self.events.append((event, k)),
                    "save_state": lambda st: self.saves.append(1), "state": self.state}

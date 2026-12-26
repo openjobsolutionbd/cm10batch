@@ -21,6 +21,7 @@ from state_recovery import read_state_with_backup, is_valid_state_file
 from scheduler_core import first_unverified_profile, due_reset_profiles
 from profile_manager import ProcessingManager, ProcessingError
 import page_load
+import error_classes
 import limit_detection
 import page_health
 import reset_time
@@ -258,6 +259,17 @@ def log(message):
         pass  # logging must never crash the main script
     diagnostic_event("log", message=message)
 
+def report_error(subject, error, context=None, **details):
+    """Classify one error (exception or event code) and report it the same way everywhere:
+    one human log line plus one structured `error` event with category and recovery."""
+    info = error_classes.classify(error, context)
+    detail = f"{type(error).__name__}: {error}" if isinstance(error, BaseException) else ""
+    diagnostic_event("error", subject=str(subject), category=info.category, code=info.code,
+                     recovery=info.recovery, detail=detail, **details)
+    log(f"[{subject}] {info.category.upper()} ERROR ({info.code}): {info.summary}"
+        f"{' - ' + detail if detail else ''} -> recovery: {info.recovery}.")
+    return info
+
 def resources_safe_for_launch():
     """Sample system load once before a launch; never block the monitoring loop.
 
@@ -303,13 +315,15 @@ def schedule_retry(profile, info, kind, field="backoff_until"):
     if decision.parked:
         attempts[kind] = 0      # a fresh round of attempts after the pause
     what = RETRY_TEXT.get(kind, kind)
+    category = error_classes.classify_event(kind).category
     if decision.parked:
-        log(f"[{profile}] NEEDS ATTENTION: {what} ({decision.classification}, attempt {decision.attempt}). "
+        log(f"[{profile}] NEEDS ATTENTION: {what} ({category}, {decision.classification}, attempt {decision.attempt}). "
             f"Pausing retries for this profile until {info[field]:%Y-%m-%d %H:%M}; other profiles continue.")
     elif kind != "close_failed":   # close failures have their own throttled message
-        log(f"[{profile}] {what} (attempt {decision.attempt}) -- retry after {decision.minutes:g} min, "
+        log(f"[{profile}] {what} ({category}, attempt {decision.attempt}) -- retry after {decision.minutes:g} min, "
             f"at {info[field]:%H:%M}.")
-    diagnostic_event("retry_scheduled", profile=profile, kind=kind, classification=decision.classification,
+    diagnostic_event("retry_scheduled", profile=profile, kind=kind, category=category,
+                     classification=decision.classification,
                      attempt=decision.attempt, minutes=decision.minutes, parked=decision.parked,
                      needs_attention=decision.needs_attention)
     if field == "backoff_until":
@@ -534,7 +548,7 @@ def save_state(state):
         raise last_error or OSError("state replacement failed")
     except Exception as exc:
         diagnostic_event("state_save_failed", error=str(exc), temp_exists=temp_file.exists())
-        log(f"Could not save state after retries ({exc}).")
+        report_error("state", exc, context="state")
         return False
     finally:
         try:
@@ -897,6 +911,7 @@ def scan_window(hwnd):
                 break
     except Exception as exc:
         diagnostic_event("ui_scan_exception", hwnd=int(hwnd), error=repr(exc),
+                         category=error_classes.classify_exception(exc, "ui").category,
                          traceback=traceback.format_exc(limit=3))
         return None, None, False
     _last_scan_info = (len(names), doc_seen, page_nodes)
@@ -1799,7 +1814,8 @@ def record_attention(profile, info, hwnd, health, state):
     info["unread_start"] = None
     log(f"[{profile}] NEEDS ATTENTION: {health.status} ({health.reason}). This profile is not clear and cannot "
         "be checked until you fix it; the Toolkit is moving on to the next profile.")
-    diagnostic_event("page_health_attention", profile=profile, status=health.status, reason=health.reason)
+    diagnostic_event("page_health_attention", profile=profile, status=health.status, reason=health.reason,
+                     category=error_classes.classify_event(health.status).category)
     save_state(state)
 
 
@@ -1859,7 +1875,8 @@ def monitor_open_window_health(state, plist):
                 f"({reason}). Not closing it automatically; reopening follows saved reset times only.")
         else:
             log(f"[{profile}] page health problem on an open window: {confirmed} ({reason}).")
-        diagnostic_event("page_health_change", profile=profile, previous=old, current=confirmed, reason=reason)
+        diagnostic_event("page_health_change", profile=profile, previous=old, current=confirmed, reason=reason,
+                         category=error_classes.classify_event(confirmed).category if confirmed else None)
         save_state(state)
 
 
@@ -1911,82 +1928,98 @@ cycle_count = 0
 last_heartbeat = time.time()
 pass_seconds = 0.0
 
+error_budget = error_classes.ErrorBudget(max_consecutive=5)
+ERROR_COOLDOWN_SECONDS = 5
+
 try:
     while True:
-        cycle_count += 1
-        pass_started = time.time()
+        try:
+            cycle_count += 1
+            pass_started = time.time()
 
-        if display_to_folders and cycle_count % IDENTIFY_MANUAL_EVERY_N_CYCLES == 0:
-            if identify_manual_windows(state, plist, display_to_folders):
-                save_state(state)
-
-        # Always finish the earliest uninspected profile before opening another.
-        pending_profile = manager.next_initial(datetime.now())
-        if manager.current is not None:
-            # A profile whose page is still unverified always stays the current one.
-            current = manager.current
-            managed_inspect(manager, current, plist.index(current), state,
-                            initial_pass=not state[current].get("batch_complete", False))
-        elif pending_profile is not None:
-            profile_index = plist.index(pending_profile)
-            if resources_safe_for_launch() or state[pending_profile].get("hwnd") is not None:
-                managed_inspect(manager, pending_profile, profile_index, state, initial_pass=True)
-        else:
-            # The first pass is complete. Finish verifying any reset-reopened
-            # page that is still unreadable before considering another profile.
-            unverified_profile = first_unverified_profile(plist, state)
-            if unverified_profile is not None:
-                profile_index = plist.index(unverified_profile)
-                managed_inspect(manager, unverified_profile, profile_index, state, initial_pass=False)
-            else:
-                monitor_open_window_health(state, plist)
-                pending_chat_scan = next(
-                    (p for p in plist
-                     if state[p].get("hwnd") is not None
-                     and user32.IsWindow(state[p]["hwnd"])
-                     and not state[p].get("chat_scan_completed", False)
-                     and state[p].get("next_chat_scan_at") is not None
-                     and datetime.now() >= state[p]["next_chat_scan_at"]),
-                    None
-                )
-                if pending_chat_scan is not None:
-                    scan_hwnd = state[pending_chat_scan]["hwnd"]
-                    completed = scan_chats_for_profile(pending_chat_scan, scan_hwnd, state[pending_chat_scan])
-                    state[pending_chat_scan]["chat_scan_completed"] = bool(completed)
-                    state[pending_chat_scan]["next_chat_scan_at"] = (
-                        None if completed else datetime.now() + timedelta(seconds=CHAT_SCAN_RETRY_INTERVAL_SECONDS)
-                    )
+            if display_to_folders and cycle_count % IDENTIFY_MANUAL_EVERY_N_CYCLES == 0:
+                if identify_manual_windows(state, plist, display_to_folders):
                     save_state(state)
-                # Only profiles with a saved reset time may reopen; never cycle
-                # back through clear profiles from the start.
-                due = due_reset_profiles(state, plist, running_profile_names(), datetime.now())
-                if due:
-                    profile, profile_index = due[0]
-                    if resources_safe_for_launch():
-                        managed_inspect(manager, profile, profile_index, state, initial_pass=False)
 
-        pass_seconds = time.time() - pass_started
+            # Always finish the earliest uninspected profile before opening another.
+            pending_profile = manager.next_initial(datetime.now())
+            if manager.current is not None:
+                # A profile whose page is still unverified always stays the current one.
+                current = manager.current
+                managed_inspect(manager, current, plist.index(current), state,
+                                initial_pass=not state[current].get("batch_complete", False))
+            elif pending_profile is not None:
+                profile_index = plist.index(pending_profile)
+                if resources_safe_for_launch() or state[pending_profile].get("hwnd") is not None:
+                    managed_inspect(manager, pending_profile, profile_index, state, initial_pass=True)
+            else:
+                # The first pass is complete. Finish verifying any reset-reopened
+                # page that is still unreadable before considering another profile.
+                unverified_profile = first_unverified_profile(plist, state)
+                if unverified_profile is not None:
+                    profile_index = plist.index(unverified_profile)
+                    managed_inspect(manager, unverified_profile, profile_index, state, initial_pass=False)
+                else:
+                    monitor_open_window_health(state, plist)
+                    pending_chat_scan = next(
+                        (p for p in plist
+                         if state[p].get("hwnd") is not None
+                         and user32.IsWindow(state[p]["hwnd"])
+                         and not state[p].get("chat_scan_completed", False)
+                         and state[p].get("next_chat_scan_at") is not None
+                         and datetime.now() >= state[p]["next_chat_scan_at"]),
+                        None
+                    )
+                    if pending_chat_scan is not None:
+                        scan_hwnd = state[pending_chat_scan]["hwnd"]
+                        completed = scan_chats_for_profile(pending_chat_scan, scan_hwnd, state[pending_chat_scan])
+                        state[pending_chat_scan]["chat_scan_completed"] = bool(completed)
+                        state[pending_chat_scan]["next_chat_scan_at"] = (
+                            None if completed else datetime.now() + timedelta(seconds=CHAT_SCAN_RETRY_INTERVAL_SECONDS)
+                        )
+                        save_state(state)
+                    # Only profiles with a saved reset time may reopen; never cycle
+                    # back through clear profiles from the start.
+                    due = due_reset_profiles(state, plist, running_profile_names(), datetime.now())
+                    if due:
+                        profile, profile_index = due[0]
+                        if resources_safe_for_launch():
+                            managed_inspect(manager, profile, profile_index, state, initial_pass=False)
 
-        if time.time() - last_heartbeat >= HEARTBEAT_SECONDS:
-            last_heartbeat = time.time()
-            summary = manager.summary(datetime.now())
-            by_status = summary["by_status"]
-            waiting = by_status.get("limited", 0)
-            log(f"Heartbeat: inspected={summary['inspected']}/{summary['detected']}, open={open_window_count(state)}, "
-                f"waiting for reset={waiting}, pending={summary['pending']}, "
-                f"current={summary['current'] or '-'}, last inspection={pass_seconds:.1f}s.")
+            pass_seconds = time.time() - pass_started
 
-        print(f"\r  Last check: {datetime.now():%H:%M:%S}  inspected="
-              f"{sum(1 for p in plist if state[p].get('batch_complete', False))}/{len(plist)}  "
-              f"open={open_window_count(state)}   ", end="", flush=True)
-        time.sleep(CHECK_INTERVAL_SECONDS)
+            if time.time() - last_heartbeat >= HEARTBEAT_SECONDS:
+                last_heartbeat = time.time()
+                summary = manager.summary(datetime.now())
+                by_status = summary["by_status"]
+                waiting = by_status.get("limited", 0)
+                log(f"Heartbeat: inspected={summary['inspected']}/{summary['detected']}, open={open_window_count(state)}, "
+                    f"waiting for reset={waiting}, pending={summary['pending']}, "
+                    f"current={summary['current'] or '-'}, last inspection={pass_seconds:.1f}s.")
+
+            print(f"\r  Last check: {datetime.now():%H:%M:%S}  inspected="
+                  f"{sum(1 for p in plist if state[p].get('batch_complete', False))}/{len(plist)}  "
+                  f"open={open_window_count(state)}   ", end="", flush=True)
+            time.sleep(CHECK_INTERVAL_SECONDS)
+        except Exception as cycle_exc:
+            # Recoverable errors (UI Automation, file I/O, ...) must not end a long unattended run:
+            # classify, wait briefly and go on - but only a bounded number in a row. Bugs and
+            # unknown errors are never swallowed: they stop the Toolkit safely.
+            error_info = report_error("main loop", cycle_exc)
+            if not error_budget.record(error_info):
+                raise
+            time.sleep(ERROR_COOLDOWN_SECONDS)
+            continue
+        error_budget.success()
 except KeyboardInterrupt:
     log("Session stopped by user (Ctrl+C).")
     diagnostic_event("session_stop", reason="keyboard_interrupt")
     save_state(state)
 except Exception as exc:
+    fatal_info = report_error("application", exc)
     log(f"FATAL ERROR: {type(exc).__name__}: {exc}")
-    diagnostic_event("fatal_exception", error=repr(exc), traceback=traceback.format_exc())
+    diagnostic_event("fatal_exception", error=repr(exc), category=fatal_info.category,
+                     traceback=traceback.format_exc())
     save_state(state)
     raise
 

@@ -2,6 +2,23 @@
 
 All notable repository changes are recorded here. Dates use ISO format (YYYY-MM-DD).
 
+## 1.8.0 - 2026-12-18
+
+Phase 12 - Error Classification.
+
+### Added
+- `error_classes.py`: five categories (browser, network, page, profile, application) and seven recovery actions; classification of exceptions and of the event codes already used by retries and page health. Tests assert no retry kind or health status is unclassified.
+- `report_error()`: one consistent log line plus an `error` diagnostic event (category, code, recovery, detail).
+- `category` added to `retry_scheduled`, `page_health_attention`, `page_health_change`, `ui_scan_exception` and `fatal_exception` events.
+- Guarded main loop: a recoverable error is logged and the Toolkit continues after a 5 s cooldown, at most 5 in a row; bugs and unknown errors still stop the Toolkit safely (state saved, exception re-raised).
+- `docs/ERROR_CLASSIFICATION.md`, `tests/test_error_classes.py`.
+
+### Changed
+- A failed state save is reported through `report_error()`.
+
+### Notes
+- Unit and stub tests only; no Windows end-to-end validation yet.
+
 ## 1.7.0 - 2026-12-18
 
 Phase 11 - Page Health Monitoring.

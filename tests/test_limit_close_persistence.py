@@ -6,6 +6,7 @@ it is not a real Chrome / Windows test.
 """
 import ast
 import unittest
+import error_classes
 import retry_policy
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -46,6 +47,7 @@ class LimitClosePersistenceTests(unittest.TestCase):
             "close_window": lambda hwnd: self.close_results.pop(0),
             "scan_diag": lambda: "",
             "retry_policy": retry_policy,
+            "error_classes": error_classes,
             "diagnostic_event": lambda *a, **k: None,
         }
         load_functions({"_log_allowed", "schedule_retry", "record_launch_success"}, self.ns)
