@@ -1,6 +1,6 @@
 Chrome Opener Toolkit
-Version: 1.0.10
-Release: Phase 4 hardening - reset time saved before close, scheduler tests
+Version: 1.1.0
+Release: Phase 5 - Smart Profile Processing Manager
 Release date: 2026-12-18
 
 This file identifies the documented toolkit version.

@@ -18,7 +18,8 @@ from profile_identity import (
 )
 from duplicate_profile_guard import ProfileLaunchLock, running_profile_folders
 from state_recovery import read_state_with_backup, is_valid_state_file
-from scheduler_core import next_pending_profile, first_unverified_profile, due_reset_profiles
+from scheduler_core import first_unverified_profile, due_reset_profiles
+from profile_manager import ProcessingManager, ProcessingError
 
 try:
     import psutil
@@ -1264,6 +1265,23 @@ def inspect_profile_once(profile, index, state, initial_pass):
     return "clear"
 
 
+def managed_inspect(manager, profile, index, state, initial_pass):
+    """Run one inspection through the processing manager, which enforces the
+    one-profile-at-a-time rule and refuses a second initial inspection."""
+    try:
+        manager.begin(profile, initial_pass=initial_pass)
+    except ProcessingError as exc:
+        diagnostic_event("processing_guard_blocked", profile=profile, reason=str(exc))
+        log(f"[{profile}] not started: {exc}")
+        return "blocked"
+    result = "failed"
+    try:
+        result = inspect_profile_once(profile, index, state, initial_pass)
+    finally:
+        manager.finish(profile, result)
+    return result
+
+
 # ================= main: one profile at a time, one initial pass =================
 
 plist = profiles()
@@ -1289,6 +1307,7 @@ print("\nOpening and inspecting profiles one by one. Each profile is checked onc
       "clear profiles stay open, limited profiles are closed normally and scheduled for their reset time. "
       "After the last profile, the initial pass will not start over. Press Ctrl+C to stop.\n")
 
+manager = ProcessingManager(plist, state)
 cycle_count = 0
 last_heartbeat = time.time()
 pass_seconds = 0.0
@@ -1303,18 +1322,23 @@ try:
                 save_state(state)
 
         # Always finish the earliest uninspected profile before opening another.
-        pending_profile = next_pending_profile(plist, state)
-        if pending_profile is not None:
+        pending_profile = manager.next_initial(datetime.now())
+        if manager.current is not None:
+            # A profile whose page is still unverified always stays the current one.
+            current = manager.current
+            managed_inspect(manager, current, plist.index(current), state,
+                            initial_pass=not state[current].get("batch_complete", False))
+        elif pending_profile is not None:
             profile_index = plist.index(pending_profile)
             if resources_safe_for_launch() or state[pending_profile].get("hwnd") is not None:
-                inspect_profile_once(pending_profile, profile_index, state, initial_pass=True)
+                managed_inspect(manager, pending_profile, profile_index, state, initial_pass=True)
         else:
             # The first pass is complete. Finish verifying any reset-reopened
             # page that is still unreadable before considering another profile.
             unverified_profile = first_unverified_profile(plist, state)
             if unverified_profile is not None:
                 profile_index = plist.index(unverified_profile)
-                inspect_profile_once(unverified_profile, profile_index, state, initial_pass=False)
+                managed_inspect(manager, unverified_profile, profile_index, state, initial_pass=False)
             else:
                 # Only profiles with a saved reset time may reopen; never cycle
                 # back through clear profiles from the start.
@@ -1322,16 +1346,18 @@ try:
                 if due:
                     profile, profile_index = due[0]
                     if resources_safe_for_launch():
-                        inspect_profile_once(profile, profile_index, state, initial_pass=False)
+                        managed_inspect(manager, profile, profile_index, state, initial_pass=False)
 
         pass_seconds = time.time() - pass_started
 
         if time.time() - last_heartbeat >= HEARTBEAT_SECONDS:
             last_heartbeat = time.time()
-            inspected = sum(1 for p in plist if state[p].get("batch_complete", False))
-            waiting = sum(1 for p in plist if state[p]["hwnd"] is None and state[p]["reopen_at"] is not None)
-            log(f"Heartbeat: inspected={inspected}/{len(plist)}, open={open_window_count(state)}, "
-                f"waiting for reset={waiting}, last inspection={pass_seconds:.1f}s.")
+            summary = manager.summary(datetime.now())
+            by_status = summary["by_status"]
+            waiting = by_status.get("limited", 0)
+            log(f"Heartbeat: inspected={summary['inspected']}/{summary['detected']}, open={open_window_count(state)}, "
+                f"waiting for reset={waiting}, pending={summary['pending']}, "
+                f"current={summary['current'] or '-'}, last inspection={pass_seconds:.1f}s.")
 
         print(f"\r  Last check: {datetime.now():%H:%M:%S}  inspected="
               f"{sum(1 for p in plist if state[p].get('batch_complete', False))}/{len(plist)}  "

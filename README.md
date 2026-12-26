@@ -1,6 +1,6 @@
 # Chrome Opener Toolkit
 
-**Current documented version:** 1.0.10  
+**Current documented version:** 1.1.0  
 **Platform:** Windows 10/11  
 **Primary browser:** Google Chrome  
 **Status:** Active development; Windows end-to-end validation is still required.
@@ -35,6 +35,8 @@ Some older documentation filenames retain the _BN suffix for compatibility, but 
 | scheduler_core.py | Platform-independent decisions: next uninspected profile, next unverified profile, and which saved reset times are due. |
 | tests/test_scheduler_core.py | Unit tests for the sequential scheduling decisions (stable order, no profile-count limit, clear profiles never reopened). |
 | tests/test_limit_close_persistence.py | Stub-based tests that the detected reset time is saved before closing and is kept when a window cannot be closed. |
+| profile_manager.py | Phase 5 processing manager: per-profile status, one-at-a-time guard, processed/pending tracking. |
+| tests/test_profile_manager.py | Unit tests for the processing manager. |
 | state_recovery.py | Validates persisted state and safely recovers from the backup file. |
 | tests/test_duplicate_profile_guard.py | Unit tests for duplicate profile launch protection. |
 | tests/test_state_recovery.py | Unit tests for state validation, backup fallback, and preservation. |
