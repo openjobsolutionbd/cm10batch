@@ -1,6 +1,6 @@
 # Chrome Opener Toolkit
 
-**Current documented version:** 1.2.0  
+**Current documented version:** 1.3.0  
 **Platform:** Windows 10/11  
 **Primary browser:** Google Chrome  
 **Status:** Active development; Windows end-to-end validation is still required.
@@ -39,6 +39,8 @@ Some older documentation filenames retain the _BN suffix for compatibility, but 
 | tests/test_profile_manager.py | Unit tests for the processing manager. |
 | page_load.py | Phase 6 page-load verification state machine (readable + stable before any decision, slow-page extension). |
 | tests/test_page_load.py | Unit tests for page-load verification. |
+| limit_detection.py | Phase 7 usage-limit phrase list and explicit classification rules (limit / not_limit / uncertain). |
+| tests/test_limit_detection.py | Unit tests for limit detection rules. |
 | state_recovery.py | Validates persisted state and safely recovers from the backup file. |
 | tests/test_duplicate_profile_guard.py | Unit tests for duplicate profile launch protection. |
 | tests/test_state_recovery.py | Unit tests for state validation, backup fallback, and preservation. |

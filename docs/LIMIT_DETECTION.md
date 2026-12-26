@@ -83,3 +83,29 @@ If the reset time is not captured in the same scan result, the parser may fall b
 - Local clock or time-zone errors on the PC can affect scheduling.
 - The date parser assumes the current local year when the message omits a year; year-boundary wording should be tested carefully.
 - UI Automation can fail temporarily or return incomplete data. The monitor should treat unreadable pages as unverified rather than as proof that no limit exists.
+
+## Detection reliability rules (Phase 7, version 1.3.0)
+
+The phrase list and the decision rules now live in `limit_detection.py` (no
+Windows code, no AI; plain deterministic text rules covered by
+`tests/test_limit_detection.py`). A page is only evaluated after it has been
+verified readable and stable (see `docs/PAGE_LOAD_VERIFICATION.md`).
+
+Matching ignores letter case, non-breaking/narrow spaces, repeated whitespace
+and typographic apostrophes.
+
+When a phrase is found, `classify_hit()` returns one of three verdicts:
+
+| Verdict | When | What the Toolkit does |
+|---|---|---|
+| `limit` | The trusted banner ("your usage limit resets"), or a strong phrase on a small page in a short banner-sized text node, or a generic phrase with supporting wording (reset / return / upgrade / try again / until / wait / subscribe / available). | Saves the reset time and closes the window normally. |
+| `not_limit` | The page is large (more than 100 named nodes) and the wording is not the trusted banner, or the matching text is a long paragraph (over 200 characters) rather than a banner. | Logs `limit_suspected_false_positive` and treats the page as having no limit. |
+| `uncertain` | A generic phrase ("reached the limit", "out of messages", "message limit") on a small page with no supporting wording. | The page is **not** called clear and **not** called limited. It stays unverified and is re-read, because the reset text may not have rendered yet. Event: `limit_uncertain`. |
+
+False clears: an unreadable page, a page that is not yet stable, a not-responding
+window and an `uncertain` page are all unverified, never clear.
+
+Known limitation: phrases and thresholds come from observed Claude pages; if the
+website's wording changes, `limit_detection.py` is the single place to update.
+A page that stays `uncertain` keeps the Toolkit on that profile (it does not skip
+ahead); Phase 9 adds bounded retry and clearer escalation.

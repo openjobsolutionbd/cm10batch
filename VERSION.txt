@@ -1,6 +1,6 @@
 Chrome Opener Toolkit
-Version: 1.2.0
-Release: Phase 6 - Page Load Verification
+Version: 1.3.0
+Release: Phase 7 - Detection Reliability
 Release date: 2026-12-18
 
 This file identifies the documented toolkit version.
