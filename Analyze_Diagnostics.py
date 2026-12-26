@@ -1,6 +1,10 @@
-"""Create a readable diagnostics summary from Diagnostics/events.jsonl."""
+"""Create a readable diagnostics summary from Diagnostics/events.jsonl.
+
+Run with --include-archive to also read the compressed history in Diagnostics/archive/."""
+import gzip
 import json
 import statistics
+import sys
 from collections import Counter
 from pathlib import Path
 
@@ -13,12 +17,23 @@ if not SOURCE.exists():
     raise SystemExit(0)
 
 records = []
-with SOURCE.open("r", encoding="utf-8", errors="replace") as f:
-    for line_no, line in enumerate(f, 1):
-        try:
-            records.append(json.loads(line))
-        except json.JSONDecodeError:
-            records.append({"event": "invalid_json_line", "line": line_no})
+
+def read_lines(opener, path):
+    with opener(path) as f:
+        for line_no, line in enumerate(f, 1):
+            try:
+                records.append(json.loads(line))
+            except json.JSONDecodeError:
+                records.append({"event": "invalid_json_line", "line": line_no})
+
+if "--include-archive" in sys.argv:
+    archive_dir = ROOT / "Diagnostics" / "archive"
+    for archived in sorted(archive_dir.glob("events_*.jsonl*")) if archive_dir.exists() else []:
+        if archived.suffix == ".gz":
+            read_lines(lambda p: gzip.open(p, "rt", encoding="utf-8", errors="replace"), archived)
+        else:
+            read_lines(lambda p: p.open("r", encoding="utf-8", errors="replace"), archived)
+read_lines(lambda p: p.open("r", encoding="utf-8", errors="replace"), SOURCE)
 
 events = Counter(r.get("event", "unknown") for r in records)
 scans = [r for r in records if r.get("event") == "window_scan"]

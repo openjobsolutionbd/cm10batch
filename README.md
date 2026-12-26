@@ -1,6 +1,6 @@
 # Chrome Opener Toolkit
 
-**Current documented version:** 1.11.0  
+**Current documented version:** 1.12.0  
 **Platform:** Windows 10/11  
 **Primary browser:** Google Chrome  
 **Status:** Active development; Windows end-to-end validation is still required.
@@ -59,6 +59,8 @@ Some older documentation filenames retain the _BN suffix for compatibility, but 
 | shutdown_coordination.py | Phase 15 stop-request file, Toolkit process check and bounded wait used by the shutdown script. |
 | tests/test_shutdown_coordination.py | Unit tests for shutdown coordination. |
 | tests/test_safe_shutdown_structure.py | Structural tests for the safe-shutdown wiring and the no-force rule. |
+| log_rotation.py | Phase 16 size-based log rotation, compressed bounded archives and event throttling. |
+| tests/test_log_rotation.py | Unit tests for log rotation. |
 | state_recovery.py | Validates persisted state and safely recovers from the backup file. |
 | chat_action_rules.py | Platform-independent contextual matching rules for Continue / Try again controls. |
 | tests/test_chat_action_rules.py | Unit tests for exact labels, context, control type, and page geometry. |

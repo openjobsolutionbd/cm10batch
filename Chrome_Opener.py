@@ -24,6 +24,7 @@ import page_load
 import crash_recovery
 import error_classes
 import limit_detection
+import log_rotation
 import page_health
 import reset_time
 import resource_monitor
@@ -142,6 +143,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 LOG_FILE = SCRIPT_DIR / "activity_log.txt"
 DIAGNOSTICS_DIR = SCRIPT_DIR / "Diagnostics"
 DIAGNOSTICS_FILE = DIAGNOSTICS_DIR / "events.jsonl"
+ARCHIVE_DIR = DIAGNOSTICS_DIR / "archive"      # compressed, size/age/count-bounded history (Phase 16)
 STATE_FILE = SCRIPT_DIR / "profile_state.json"
 SHUTDOWN_REQUEST_FILE = SCRIPT_DIR / "shutdown.request"   # written by Chrome_Opener_Shut_Down.py (Phase 15)
 SESSION_FILE = SCRIPT_DIR / "session.json"   # crash-detection marker (Phase 14); removed on a normal stop
@@ -199,6 +201,11 @@ user32.IsHungAppWindow.restype = ctypes.c_bool
 
 LOG_RETENTION_DAYS = 3
 LOG_CLEANUP_INTERVAL_SECONDS = 3600  # re-check hourly while the tool is running
+ACTIVITY_LOG_MAX_BYTES = 2 * 1024 * 1024      # active human log is archived when it exceeds this
+DIAGNOSTICS_MAX_BYTES = 5 * 1024 * 1024       # active events.jsonl is archived when it exceeds this
+STATE_SAVED_EVENT_INTERVAL_SECONDS = 60       # 'state_saved' is a routine event: record it at most once a minute
+_event_throttle = log_rotation.EventThrottle(STATE_SAVED_EVENT_INTERVAL_SECONDS)
+_log_line_counter = 0
 _last_log_cleanup = 0.0
 
 def prune_old_logs(force=False):
@@ -231,6 +238,17 @@ def prune_old_logs(force=False):
                 f.writelines(kept)
     except Exception:
         pass  # cleanup must never crash the main script
+    housekeep_archives()
+
+def housekeep_archives():
+    """Move old uncompressed archives into Diagnostics/archive and enforce its age/count/size limits."""
+    try:
+        moved = log_rotation.migrate_legacy_archives(DIAGNOSTICS_DIR, ARCHIVE_DIR)
+        removed = log_rotation.prune_archives(ARCHIVE_DIR, datetime.now())
+        if moved or removed:
+            diagnostic_event("log_housekeeping", migrated=moved, deleted=[p.name for p in removed])
+    except Exception:
+        pass  # housekeeping must never crash the main script
 
 # Clean existing history immediately on startup, then re-check hourly.
 prune_old_logs(force=True)
@@ -240,9 +258,7 @@ def diagnostic_event(event, **details):
     try:
         DIAGNOSTICS_DIR.mkdir(parents=True, exist_ok=True)
         # Keep the active file bounded; archive older data instead of deleting it.
-        if DIAGNOSTICS_FILE.exists() and DIAGNOSTICS_FILE.stat().st_size > 5 * 1024 * 1024:
-            archive = DIAGNOSTICS_DIR / f"events_{datetime.now():%Y%m%d_%H%M%S}.jsonl"
-            DIAGNOSTICS_FILE.replace(archive)
+        log_rotation.rotate_active(DIAGNOSTICS_FILE, ARCHIVE_DIR, DIAGNOSTICS_MAX_BYTES, datetime.now())
         record = {
             "timestamp": datetime.now().astimezone().isoformat(timespec="milliseconds"),
             "event": event,
@@ -255,7 +271,14 @@ def diagnostic_event(event, **details):
 
 def log(message):
     """Prints, appends the human log, and records a structured diagnostic event."""
+    global _log_line_counter
     prune_old_logs()
+    _log_line_counter += 1
+    if _log_line_counter % 50 == 0:
+        try:
+            log_rotation.rotate_active(LOG_FILE, ARCHIVE_DIR, ACTIVITY_LOG_MAX_BYTES, datetime.now(), tag="activity")
+        except Exception:
+            pass
     line = f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {message}"
     print(line)
     try:
@@ -588,8 +611,9 @@ def save_state(state):
                 time.sleep(delay)
             try:
                 os.replace(temp_file, STATE_FILE)
-                diagnostic_event("state_saved", attempt=attempt, backup_exists=
-                                 STATE_FILE.with_suffix(STATE_FILE.suffix + ".bak").exists())
+                if attempt > 1 or _event_throttle.allow("state_saved", time.time()):
+                    diagnostic_event("state_saved", attempt=attempt,
+                                     backup_exists=STATE_FILE.with_suffix(STATE_FILE.suffix + ".bak").exists())
                 return True
             except PermissionError as exc:
                 last_error = exc
