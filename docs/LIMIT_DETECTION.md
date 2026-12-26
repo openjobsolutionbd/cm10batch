@@ -109,3 +109,38 @@ Known limitation: phrases and thresholds come from observed Claude pages; if the
 website's wording changes, `limit_detection.py` is the single place to update.
 A page that stays `uncertain` keeps the Toolkit on that profile (it does not skip
 ahead); Phase 9 adds bounded retry and clearer escalation.
+
+## Reset-time validation (Phase 8, version 1.4.0)
+
+Parsing and the reopen decision now live in `reset_time.py` (pure; the current
+time is passed in, so every date-boundary case is unit-tested in
+`tests/test_reset_time.py`). `compute_reopen_time()` in `Chrome_Opener.py` is a
+thin wrapper that logs the decision.
+
+**Time zone.** Claude shows reset times in the browser's local zone, which is the
+Windows zone the Toolkit runs in. All times are naive local wall-clock times; no
+zone conversion is done. If the PC's time zone is changed while profiles are
+waiting, saved times are interpreted in the new zone.
+
+**Rejected as invalid or ambiguous** (a flagged fallback of now + 5 hours is used
+instead, with `valid=false` in the `reset_time_decision` event and the reason in
+the log): a bare clock such as "5:30" without AM/PM, "13:00 PM", minutes above 59,
+an impossible date such as "Feb 30", a zero-length duration, a text with no time,
+and any reset more than 8 days ahead.
+
+**Decision rules** (every result is in the future and within 8 days):
+
+| Situation | Reopen time |
+|---|---|
+| Stated time is in the future | stated time + 10 minutes |
+| Clock time passed up to 30 minutes ago | now + 5 minutes |
+| Clock-only time passed more than 30 minutes ago | next day at that time + 10 minutes (correct across midnight, month and year end) |
+| Explicit date that is already past while the page still shows a limit | now + 30 minutes (a day is **not** added to an explicit date) |
+| Explicit date without a year (e.g. "Jan 2" read on Dec 31) | next year when the date this year is more than 180 days past |
+
+**Saved times are sanity-checked on startup.** A saved `reopen_at`,
+`pending_reset_at` or `backoff_until` that is implausibly far ahead (for example
+after the system clock was moved) is pulled back to a sane wait and logged
+(`saved_time_clamped`); past values are kept so a due profile reopens.
+
+Daylight-saving changes are not specially handled (naive local time).

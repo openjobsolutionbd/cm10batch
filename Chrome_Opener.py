@@ -1,7 +1,6 @@
 import ctypes
 import json
 import os
-import re
 import subprocess
 import time
 import shutil
@@ -22,6 +21,7 @@ from scheduler_core import first_unverified_profile, due_reset_profiles
 from profile_manager import ProcessingManager, ProcessingError
 import page_load
 import limit_detection
+import reset_time
 
 try:
     import psutil
@@ -91,10 +91,10 @@ WS_EX_LAYERED = 0x00080000
 LWA_ALPHA = 0x2
 HWND_TOP = 0
 SWP_NOACTIVATE = 0x0010
-DEFAULT_REOPEN_WAIT_HOURS = 5  # fallback if a reset time can't be read from the message
-RESET_BUFFER_MINUTES = 10      # actual reset sometimes lags a few minutes behind the stated time
-RETRY_BACKOFF_MINUTES = 5      # if still limited shortly after the stated reset time, retry again this soon
-STALE_THRESHOLD_MINUTES = 30   # how far in the past counts as "just lagging" vs "must mean tomorrow"
+DEFAULT_REOPEN_WAIT_HOURS = reset_time.DEFAULT_REOPEN_WAIT_HOURS  # defined in reset_time.py (Phase 8)
+RESET_BUFFER_MINUTES = reset_time.RESET_BUFFER_MINUTES  # defined in reset_time.py (Phase 8)
+RETRY_BACKOFF_MINUTES = reset_time.RETRY_BACKOFF_MINUTES  # defined in reset_time.py (Phase 8)
+STALE_THRESHOLD_MINUTES = reset_time.STALE_THRESHOLD_MINUTES  # defined in reset_time.py (Phase 8)
 BACKOFF_BASE_MINUTES = 5       # a profile that fails to open waits this long before the next attempt...
 BACKOFF_CAP_MINUTES = 60       # ...doubling each consecutive failure, up to this ceiling
 IDENTIFY_MANUAL_EVERY_N_CYCLES = 10  # how often to look for manually-opened windows we haven't tagged
@@ -107,43 +107,6 @@ RESOURCE_LOG_INTERVAL_SECONDS = 30
 END_PASS_RETRY_DELAY_SECONDS = 5  # one final retry after the normal profile scan
 _resource_wait_active = False
 _last_resource_wait_log = 0.0
-
-# Matches "resets at 4:30 PM", "until 2:50 AM" or "return at 12:40 AM" and captures
-# the time. \s also covers non-breaking / narrow no-break spaces before AM/PM.
-# Claude sometimes inserts a calendar date between "resets" and "at".
-# Example: "Your usage limit resets Dec 18 at 3:40 AM."
-RESET_DATE_TIME_PATTERN = re.compile(
-    r'\b(?:resets?|returns?|available)\b.*?'
-    r'(?P<month>Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|'
-    r'Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)'
-    r'\s+(?P<day>\d{1,2})'
-    r'(?:,?\s+(?P<year>20\d{2}))?'
-    r'\s+at\s+(?P<clock>\d{1,2}:\d{2}\s*[AP]\.?\s*M\.?)',
-    re.IGNORECASE,
-)
-
-RESET_TIME_PATTERNS = [
-    re.compile(
-        r'\b(?:resets?|resetting|will\s+reset|returns?|returning|will\s+return|'
-        r'available|becomes?\s+available|try\s+again|come\s+back|until)'
-        r'\s*(?:at|on)?\s*(\d{1,2}:\d{2}\s*(?:[AP]\.?\s*M\.?|[AP]M)?)',
-        re.IGNORECASE,
-    ),
-    # Hour only, with AM/PM: "resets at 5 AM"
-    re.compile(
-        r'\b(?:resets?|resetting|will\s+reset|returns?|returning|will\s+return|'
-        r'available|becomes?\s+available|try\s+again|come\s+back|until)'
-        r'\s*(?:at|on)?\s*(\d{1,2}\s*[AP]\.?\s*M\.?)',
-        re.IGNORECASE,
-    ),
-    re.compile(
-        r'\b(?:resets?|returns?|will\s+reset|will\s+return|available|be\s+available|'
-        r'try\s+again|come\s+back)\s+(?:in|after)\s+'
-        r'((?:\d+\s*(?:hours?|hrs?|minutes?|mins?))'
-        r'(?:\s*(?:,|and)?\s*\d+\s*(?:hours?|hrs?|minutes?|mins?))?)',
-        re.IGNORECASE,
-    ),
-]
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 LOG_FILE = SCRIPT_DIR / "activity_log.txt"
@@ -415,6 +378,20 @@ def load_state(plist):
         state[profile]["fail_count"] = info.get("fail_count", 0)
         # Legacy pending-reset records have already completed their first run.
         state[profile]["batch_complete"] = info.get("batch_complete", bool(info.get("reopen_at")))
+    # A saved time far in the future (system clock changed, corrupt value) would strand a
+    # profile for days: pull such a value back to a sane wait and say so.
+    now = datetime.now()
+    for profile, record in state.items():
+        for key, max_ahead in (("reopen_at", None), ("pending_reset_at", None),
+                               ("backoff_until", timedelta(hours=12))):
+            kwargs = {} if max_ahead is None else {"max_ahead": max_ahead}
+            fixed, changed = reset_time.clamp_persisted_time(record[key], now, **kwargs)
+            if changed:
+                log(f"[{profile}] saved {key} {record[key]:%Y-%m-%d %H:%M} is implausibly far ahead "
+                    f"(system clock change?); using {fixed:%Y-%m-%d %H:%M} instead.")
+                diagnostic_event("saved_time_clamped", profile=profile, field=key,
+                                 saved=record[key].isoformat(), used=fixed.isoformat())
+                record[key] = fixed
     if restored:
         source_name = STATE_FILE.name if source == "primary" else backup_file.name
         log(f"Restored {restored} pending reopen schedule(s) from {source_name}.")
@@ -847,103 +824,16 @@ def scan_window(hwnd):
     readable = (page_nodes >= MIN_PAGE_NODES) if READABILITY_CHECK else True
     return None, tuple(names), readable
 
-def parse_reset_time_today(text):
-    """Extract an explicit clock time or relative duration from the limit text."""
-    if not text:
-        return None, None
-    date_match = RESET_DATE_TIME_PATTERN.search(text)
-    if date_match:
-        month_text = date_match.group("month")
-        day = int(date_match.group("day"))
-        year = int(date_match.group("year") or datetime.now().year)
-        clock_text = re.sub(r"\s+", " ", date_match.group("clock").replace(".", "")).strip().upper()
-        date_formats = ("%b %d %Y %I:%M %p", "%B %d %Y %I:%M %p")
-        for date_format in date_formats:
-            try:
-                candidate = datetime.strptime(
-                    f"{month_text} {day} {year} {clock_text}", date_format
-                )
-                return candidate, date_match.group(0).strip()
-            except ValueError:
-                continue
-
-    for pattern in RESET_TIME_PATTERNS:
-        match = pattern.search(text)
-        if not match:
-            continue
-        raw = match.group(1).strip()
-        if re.search(r'(?:hours?|hrs?|minutes?|mins?)', raw, re.IGNORECASE):
-            parts = re.findall(
-                r'(\d+)\s*(hours?|hrs?|minutes?|mins?)', raw, re.IGNORECASE
-            )
-            if parts:
-                total_seconds = 0
-                for amount_text, unit_text in parts:
-                    amount = int(amount_text)
-                    unit = unit_text.lower()
-                    total_seconds += amount * (
-                        3600 if unit.startswith(("hour", "hr")) else 60
-                    )
-                if total_seconds > 0:
-                    return datetime.now() + timedelta(seconds=total_seconds), raw
-            continue
-        normalized = re.sub(r'[\s.]+', '', raw).upper()
-        has_meridiem = bool(re.search(r'[AP]M$', normalized))
-        if not has_meridiem:
-            try:
-                bare_hour = int(normalized.split(":", 1)[0])
-            except (ValueError, IndexError):
-                return None, None
-            if 1 <= bare_hour <= 12:
-                # Ambiguous 12-hour clock text: do not guess AM/PM.
-                return None, None
-        for fmt in ("%I:%M%p", "%I%p", "%H:%M"):
-            try:
-                parsed = datetime.strptime(normalized, fmt)
-                now = datetime.now()
-                return now.replace(hour=parsed.hour, minute=parsed.minute,
-                                   second=0, microsecond=0), raw
-            except ValueError:
-                pass
-    return None, None
-
 def compute_reopen_time(hit_text):
-    """Decides when to retry this profile. Adds a small buffer past the
-    stated reset time (the real reset sometimes lags a few minutes behind
-    it). If the stated time already passed recently, treats that as lag
-    and retries soon instead of waiting until tomorrow.
-    Returns (reset_at, reason) -- reason is a short human-readable string
-    logged alongside the decision, so it's always visible from the log
-    whether a real reset time was read from the message or the fallback
-    kicked in (audit trail for how accurate this actually is in practice)."""
-    now = datetime.now()
-    candidate, matched_str = parse_reset_time_today(hit_text)
-    if candidate is None:
-        chosen = now + timedelta(hours=DEFAULT_REOPEN_WAIT_HOURS)
-        txt = hit_text or ""
-        diagnostic_event("reset_time_decision", parsed=False, fallback_hours=DEFAULT_REOPEN_WAIT_HOURS,
-                         reopen_at=chosen.isoformat(),
-                         text_length=len(txt), has_digit=bool(re.search(r"\d", txt)),
-                         has_am_pm=bool(re.search(r"[AP]\.?\s*M", txt, re.IGNORECASE)),
-                         has_colon_time=bool(re.search(r"\d{1,2}:\d{2}", txt)))
-        return (chosen, f"no reset time in message, defaulted to {DEFAULT_REOPEN_WAIT_HOURS}h")
-    if candidate > now:
-        chosen = candidate + timedelta(minutes=RESET_BUFFER_MINUTES)
-        diagnostic_event("reset_time_decision", parsed=True, matched_time=matched_str,
-                         strategy="future_clock_or_duration", buffer_minutes=RESET_BUFFER_MINUTES,
-                         reopen_at=chosen.isoformat())
-        return (chosen, f"message said {matched_str}")
-    if now - candidate <= timedelta(minutes=STALE_THRESHOLD_MINUTES):
-        chosen = now + timedelta(minutes=RETRY_BACKOFF_MINUTES)
-        diagnostic_event("reset_time_decision", parsed=True, matched_time=matched_str,
-                         strategy="just_passed_retry", retry_minutes=RETRY_BACKOFF_MINUTES,
-                         reopen_at=chosen.isoformat())
-        return (chosen, f"message said {matched_str}, already just passed -- retrying soon")
-    chosen = candidate + timedelta(days=1, minutes=RESET_BUFFER_MINUTES)
-    diagnostic_event("reset_time_decision", parsed=True, matched_time=matched_str,
-                     strategy="tomorrow", buffer_minutes=RESET_BUFFER_MINUTES,
-                     reopen_at=chosen.isoformat())
-    return (chosen, f"message said {matched_str}, treated as tomorrow")
+    """Decides when to retry this profile (see reset_time.py for the rules).
+
+    Returns (reopen_at, reason). The time is validated: always in the future, never
+    absurdly far ahead, ambiguous values rejected with a flagged fallback. The reason
+    string is logged so the log shows whether a real reset time or the fallback was used."""
+    decision = reset_time.decide_reopen(hit_text, datetime.now())
+    diagnostic_event("reset_time_decision", strategy=decision.strategy, valid=decision.valid,
+                     reopen_at=decision.reopen_at.isoformat(), **decision.details)
+    return decision.reopen_at, decision.reason
 
 def window_is_hung(hwnd):
     """True when Windows reports the browser window as not responding."""
