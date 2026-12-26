@@ -1,6 +1,5 @@
 import tempfile
 import unittest
-from pathlib import Path
 
 from duplicate_profile_guard import ProfileLaunchLock, running_profile_folders
 

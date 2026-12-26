@@ -1,6 +1,6 @@
 Chrome Opener Toolkit
-Version: 1.13.0
-Release: Phase 17 - Dashboard
+Version: 1.14.0
+Release: Phase 18 - Final Health Check
 Release date: 2026-12-18
 
 This file identifies the documented toolkit version.

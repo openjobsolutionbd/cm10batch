@@ -1,6 +1,6 @@
 # Chrome Opener Toolkit
 
-**Current documented version:** 1.13.0  
+**Current documented version:** 1.14.0  
 **Platform:** Windows 10/11  
 **Primary browser:** Google Chrome  
 **Status:** Active development; Windows end-to-end validation is still required.
@@ -11,74 +11,86 @@ Chrome Opener Toolkit opens and monitors selected Chrome profiles, detects known
 
 ## Documentation
 
-- [User Guide](docs/USER_GUIDE.md) — installation, setup, normal operation, and troubleshooting.
+- [User Guide (English)](docs/USER_GUIDE.md) — installation, setup, normal operation, and troubleshooting.
+- [ইউজার গাইড (বাংলা)](docs/USER_GUIDE_BN.md) — সহজ ভাষায় ব্যবহারবিধি, সমস্যা হলে কী করবেন।
+- [Architecture](docs/ARCHITECTURE.md) — modules, execution flow, state, configuration, testing, known limitations. Start here if you are a developer.
 - [Profile Identity Protection](docs/PROFILE_IDENTITY.md) — stable window identity and legacy-tag compatibility.
 - [Duplicate Profile Protection](docs/DUPLICATE_PROFILE_PROTECTION.md) — detects existing profile windows and coordinates concurrent launches.
 - [State Backup and Recovery](docs/STATE_BACKUP_RECOVERY.md) — validates saved schedules and falls back to the last-known-good backup.
 - [Sequential Profile Inspection](docs/BATCH_SCHEDULING.md) — one-at-a-time inspection, one-time pass persistence, and reset-time reopens.
+- [Profile Processing Manager](docs/PROFILE_PROCESSING_MANAGER.md) — per-profile status, one-at-a-time guard, backoff that never blocks the queue.
+- [Page Load Verification](docs/PAGE_LOAD_VERIFICATION.md) — readable-and-stable rule, slow connections, never "clear" from an unfinished page.
+- [Limit Detection and Reset-Time Parsing](docs/LIMIT_DETECTION.md) — message patterns, classification rules, reset-time validation and date boundaries.
+- [Retry Behavior](docs/RETRY_BEHAVIOR.md) — temporary vs permanent failures, bounded backoff, parking.
 - [Continue / Try Again Detection](docs/CONTINUE_TRY_AGAIN_DETECTION.md) — one-time chat-list scanning, contextual action matching, safe clicks, and persisted progress.
-- [Limit Detection and Reset-Time Parsing](docs/LIMIT_DETECTION.md) — supported message patterns, date/time handling, safeguards, and known limitations.
-- [Shutdown and Temporary-File Cleanup](docs/SHUTDOWN_AND_CLEANUP.md) — exact cleanup scope and shutdown behavior.
+- [Page Health Monitoring](docs/PAGE_HEALTH_MONITORING.md) — error pages, logged-out profiles, read-only monitoring of open windows.
+- [Error Classification](docs/ERROR_CLASSIFICATION.md) — categories, recovery actions, bounded loop recovery.
+- [Resource Monitoring](docs/RESOURCE_MONITORING.md) — sustained-load findings and adaptive idle sleep.
+- [Crash Recovery](docs/CRASH_RECOVERY.md) — session marker, second-instance guard, startup repair.
+- [Shutdown and Temporary-File Cleanup](docs/SHUTDOWN_AND_CLEANUP.md) — safe shutdown order, exact cleanup scope.
+- [Log Rotation](docs/LOG_ROTATION.md) — bounded, compressed log history.
+- [Dashboard](docs/DASHBOARD.md) — read-only status view.
 - [Diagnostics Guide](Diagnostics/README_BN.txt) — diagnostic events, reports, privacy, and support bundle.
 - [Changelog](CHANGELOG.md) — project changes and release notes.
 - [Version](VERSION.txt) — current documented version.
 
-Some older documentation filenames retain the _BN suffix for compatibility, but their contents are now written in English.
+Some older documentation filenames retain the _BN suffix for compatibility, but their contents are written in English.
 
 ## Main Files
 
 | File | Purpose |
 |---|---|
-| Chrome_Opener.py | Opens and monitors configured Chrome profiles; detects limit messages and schedules reopen attempts. |
-| profile_identity.py | Platform-independent stable profile identity and legacy-tag resolution helpers. |
-| tests/test_profile_identity.py | Unit tests for profile identity resolution and legacy compatibility. |
-| duplicate_profile_guard.py | Cross-process per-profile launch lock and running-profile detection helpers. |
-| scheduler_core.py | Platform-independent decisions: next uninspected profile, next unverified profile, and which saved reset times are due. |
-| tests/test_scheduler_core.py | Unit tests for the sequential scheduling decisions (stable order, no profile-count limit, clear profiles never reopened). |
-| tests/test_limit_close_persistence.py | Stub-based tests that the detected reset time is saved before closing and is kept when a window cannot be closed. |
-| profile_manager.py | Phase 5 processing manager: per-profile status, one-at-a-time guard, processed/pending tracking. |
-| tests/test_profile_manager.py | Unit tests for the processing manager. |
-| page_load.py | Phase 6 page-load verification state machine (readable + stable before any decision, slow-page extension). |
-| tests/test_page_load.py | Unit tests for page-load verification. |
-| limit_detection.py | Phase 7 usage-limit phrase list and explicit classification rules (limit / not_limit / uncertain). |
-| tests/test_limit_detection.py | Unit tests for limit detection rules. |
-| reset_time.py | Phase 8 reset-time parsing, validation and reopen decision. |
-| tests/test_reset_time.py | Unit tests for reset-time parsing, validation and date boundaries. |
-| retry_policy.py | Phase 9 classified, bounded retry schedules and parking. |
-| tests/test_retry_policy.py | Unit tests for retry classification, backoff, parking and the retry scheduler. |
+| Chrome_Opener.py | Main monitor: opens profiles one at a time, verifies pages, detects limits, schedules reopens, scans chats, monitors health. Windows-only glue around the modules below. |
+| Chrome_Opener_Dashboard.py | Read-only status view (`py Chrome_Opener_Dashboard.py [--watch]`). |
+| Chrome_Opener_Close_All.py | Requests normal closure of visible windows of the selected Chrome installation (warns if the monitor is running). |
+| Chrome_Opener_Shut_Down.py | Stops the monitor, closes Chrome normally, cleans eligible old temp files, then requests a normal Windows shutdown. |
+| Analyze_Diagnostics.py | Builds a readable report from Diagnostics/events.jsonl (`--include-archive` adds compressed history). |
+| Health_Check.py | Read-only repository/installation self-check (`py Health_Check.py`). |
+| profile_identity.py | Stable profile identity and legacy-tag resolution. |
+| duplicate_profile_guard.py | Cross-process per-profile launch lock and running-profile detection. |
+| state_recovery.py | Validates persisted state and recovers from the backup file. |
+| scheduler_core.py | Which profile is next, which saved reset times are due, time until the next event. |
+| profile_manager.py | Per-profile status, one-at-a-time guard, processed/pending tracking. |
+| page_load.py | Page-load verification state machine (readable + stable before any decision). |
+| limit_detection.py | Usage-limit phrases and classification (limit / not_limit / uncertain). |
+| reset_time.py | Reset-time parsing, validation and the reopen decision. |
+| retry_policy.py | Classified, bounded retry schedules and parking. |
+| chat_action_rules.py | Contextual matching rules for Continue / Try again controls. |
+| page_health.py | Page-health classification and false-alarm confirmation. |
+| error_classes.py | Error categories, recovery actions and the bounded error budget. |
+| resource_monitor.py | Sustained resource findings and adaptive idle sleep. |
+| crash_recovery.py | Session marker, second-instance guard and startup repair. |
+| shutdown_coordination.py | Stop-request file and process checks used by the shutdown script. |
+| log_rotation.py | Size-based log rotation, compressed bounded archives, event throttling. |
+| dashboard.py | Status snapshot builder and text renderer. |
+| Chrome_Opener.bat | Legacy launcher for the main script (not required: use `py Chrome_Opener.py`). |
+| Chrome_Opener_Close_All.bat | Legacy launcher for the close-all utility. |
+| Chrome_Opener_Shut_Down.bat | Legacy launcher for the shutdown utility. |
+| Analyze_Diagnostics.bat | Legacy launcher for the diagnostics analyzer. |
+| tests/test_chat_action_rules.py | Tests: Continue / Try again rules. |
+| tests/test_crash_recovery.py | Tests: crash detection and repair. |
+| tests/test_dashboard.py | Tests: dashboard and viewer script. |
+| tests/test_duplicate_profile_guard.py | Tests: duplicate launch protection. |
+| tests/test_error_classes.py | Tests: error classification. |
+| tests/test_health_check.py | Tests: the health check itself. |
+| tests/test_limit_close_persistence.py | Tests: reset time saved before closing; close retries (stub-based). |
+| tests/test_limit_detection.py | Tests: limit detection rules. |
+| tests/test_log_rotation.py | Tests: log rotation. |
+| tests/test_page_health.py | Tests: page-health rules. |
+| tests/test_page_health_integration.py | Tests: open-window health monitor (stub-based). |
+| tests/test_page_load.py | Tests: page-load verification. |
+| tests/test_profile_identity.py | Tests: profile identity. |
+| tests/test_profile_manager.py | Tests: processing manager. |
+| tests/test_reset_time.py | Tests: reset-time parsing and boundaries. |
+| tests/test_resource_monitor.py | Tests: resource findings and timing helpers. |
+| tests/test_retry_policy.py | Tests: retry policy and scheduler. |
+| tests/test_safe_shutdown_structure.py | Tests: shutdown wiring and the no-force rule. |
+| tests/test_scheduler_core.py | Tests: scheduling decisions. |
+| tests/test_shutdown_coordination.py | Tests: shutdown coordination. |
+| tests/test_state_recovery.py | Tests: state validation and backup fallback. |
+| tests/test_workflow_simulation.py | Tests: 120-profile sequential workflow simulation. |
 
-| page_health.py | Phase 11 page-health classification and false-alarm confirmation. |
-| tests/test_page_health.py | Unit tests for page-health rules. |
-| tests/test_page_health_integration.py | Stub-based tests for the open-window health monitor. |
-| error_classes.py | Phase 12 error categories, recovery actions and the bounded error budget. |
-| tests/test_error_classes.py | Unit tests for error classification. |
-| resource_monitor.py | Phase 13 resource findings (sustained CPU/RAM/memory patterns) and adaptive idle sleep. |
-| tests/test_resource_monitor.py | Unit tests for resource monitoring and scheduler timing helpers. |
-| crash_recovery.py | Phase 14 session marker, second-instance guard and startup repair of interrupted operations. |
-| tests/test_crash_recovery.py | Unit tests for crash detection and recovery. |
-| shutdown_coordination.py | Phase 15 stop-request file, Toolkit process check and bounded wait used by the shutdown script. |
-| tests/test_shutdown_coordination.py | Unit tests for shutdown coordination. |
-| tests/test_safe_shutdown_structure.py | Structural tests for the safe-shutdown wiring and the no-force rule. |
-| log_rotation.py | Phase 16 size-based log rotation, compressed bounded archives and event throttling. |
-| tests/test_log_rotation.py | Unit tests for log rotation. |
-| dashboard.py | Phase 17 status snapshot builder and text renderer. |
-| Chrome_Opener_Dashboard.py | Phase 17 read-only dashboard viewer (reads status.json). |
-| tests/test_dashboard.py | Tests for the snapshot, renderer and viewer script. |
-| state_recovery.py | Validates persisted state and safely recovers from the backup file. |
-| chat_action_rules.py | Platform-independent contextual matching rules for Continue / Try again controls. |
-| tests/test_chat_action_rules.py | Unit tests for exact labels, context, control type, and page geometry. |
-| tests/test_duplicate_profile_guard.py | Unit tests for duplicate profile launch protection. |
-| tests/test_state_recovery.py | Unit tests for state validation, backup fallback, and preservation. |
-| Chrome_Opener.bat | Windows launcher for the main Python script. |
-| Chrome_Opener_Close_All.py | Requests normal closure of visible windows belonging to the selected Chrome installation. |
-| Chrome_Opener_Close_All.bat | Launcher for the close-all utility. |
-| Chrome_Opener_Shut_Down.py | Closes visible Chrome windows, cleans eligible old user temporary files, then requests Windows shutdown. |
-| Chrome_Opener_Shut_Down.bat | Launcher for the shutdown utility. |
-| Analyze_Diagnostics.py | Builds a readable report from Diagnostics/events.jsonl. |
-| Analyze_Diagnostics.bat | Launcher for the diagnostics analyzer. |
-| profile_state.json | Persistent profile scheduling/state data. Do not delete while the toolkit is in use. |
-| activity_log.txt | Human-readable activity log. |
-| Diagnostics/events.jsonl | Structured diagnostic event log. |
+Runtime files created next to the scripts (not part of the source; not for committing): `profile_state.json` (+ `.bak`) saved schedules, `activity_log.txt` human log, `Diagnostics/events.jsonl` structured events, `Diagnostics/archive/` compressed history, `session.json` crash marker, `status.json` dashboard snapshot, `shutdown.request` stop request.
 
 ## Requirements
 
@@ -99,11 +111,11 @@ py -m pip install psutil uiautomation
 2. Install the Python packages listed above.
 3. Optionally close existing target Chrome windows with `py Chrome_Opener_Close_All.py` before starting a fresh monitoring session. This allows the Chrome accessibility/rendering launch flags to take effect.
 4. Run `py Chrome_Opener.py`.
-5. Review activity_log.txt for sequential profile inspection, detected limit messages, and reopen schedules.
-6. To close Chrome normally, run `py Chrome_Opener_Close_All.py`.
-7. To clean eligible temporary files and request shutdown, run `py Chrome_Opener_Shut_Down.py`.
+5. Watch progress with `py Chrome_Opener_Dashboard.py --watch` (read-only) or read activity_log.txt.
+6. To stop for the night: run `py Chrome_Opener_Shut_Down.py`. It first asks the monitor to save its state and stop, then closes Chrome normally, cleans old temp files and requests a normal Windows shutdown.
+7. To check the installation at any time: `py Health_Check.py`.
 
-Do not run multiple copies of the monitor at the same time unless the scripts have explicitly been designed and tested for that configuration.
+Only one monitor can run at a time: a second copy refuses to start.
 
 ## Important Safety Notes
 
@@ -117,12 +129,10 @@ Do not run multiple copies of the monitor at the same time unless the scripts ha
 
 ## Testing Status
 
-Focused profile-identity, duplicate-profile, state-recovery, and Continue / Try again rule unit tests are included under tests/ and can be run with:
+Run all unit tests:
 
 ~~~text
 py -m unittest discover -s tests -v
 ~~~
 
-This does not replace a Windows integration test. Confirm on the target PC that a window remains associated with the same Chrome profile after restarting the monitor, profile-list ordering changes do not misidentify it, a deliberately corrupted primary state file recovers from a valid .bak file, and Claude's current chat-list/accessibility layout exposes the expected Continue / Try again controls.
-
-The repository also requires Windows testing for Chrome UI Automation, page detection, reset-time scheduling, safe cleanup, and graceful shutdown. Always save work before testing shutdown.
+The suite covers the logic modules, a 120-profile workflow simulation, file-based tests (state, logs, rotation), stub-based tests of the glue code, and real runs of the dashboard script. **It does not replace a Windows integration test.** The following has never been exercised by an automated test and must be checked on the target PC: Chrome UI Automation and window handling, limit-message detection on live Claude pages, the Continue / Try again scan, reopening at a reset time, console-close and shutdown behavior, and recovery after a real crash. Always save your work before testing shutdown.
