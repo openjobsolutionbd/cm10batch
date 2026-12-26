@@ -22,6 +22,7 @@ from profile_manager import ProcessingManager, ProcessingError
 import page_load
 import limit_detection
 import reset_time
+import retry_policy
 
 try:
     import psutil
@@ -256,14 +257,44 @@ def resources_safe_for_launch():
     _resource_wait_active = True
     return False
 
-def record_launch_failure(profile, info):
-    """Apply exponential backoff after a failed launch attempt."""
-    info["fail_count"] += 1
-    exponent = min(max(info["fail_count"] - 1, 0), 20)
-    minutes = min(BACKOFF_BASE_MINUTES * (2 ** exponent), BACKOFF_CAP_MINUTES)
-    info["backoff_until"] = datetime.now() + timedelta(minutes=minutes)
-    log(f"[{profile}] failed to open (attempt {info['fail_count']}) -- temporarily skipped; retry after {minutes} min, at {info['backoff_until']:%H:%M}.")
-    save_state(state)
+RETRY_TEXT = {
+    "launch_failed": "failed to open",
+    "window_disappeared": "window disappeared before its page could be verified",
+    "locked": "launch guard unavailable",
+    "already_running": "Chrome reports it running but no window could be matched",
+    "close_failed": "window could not be closed",
+    "chrome_not_found": "Chrome could not be started",
+}
+
+def schedule_retry(profile, info, kind, field="backoff_until"):
+    """Schedule the next attempt for a failure of `kind` using retry_policy (bounded,
+    classified). Temporary failures back off; after repeated failures the profile is
+    parked (skipped for a long pause) and flagged, while other profiles continue."""
+    attempts = info.setdefault("retry_attempts", {})
+    attempts[kind] = attempts.get(kind, 0) + 1
+    decision = retry_policy.decide_retry(kind, attempts[kind])
+    info[field] = datetime.now() + timedelta(minutes=decision.minutes)
+    if kind != "close_failed":
+        info["fail_count"] = info.get("fail_count", 0) + 1
+    if decision.parked:
+        attempts[kind] = 0      # a fresh round of attempts after the pause
+    what = RETRY_TEXT.get(kind, kind)
+    if decision.parked:
+        log(f"[{profile}] NEEDS ATTENTION: {what} ({decision.classification}, attempt {decision.attempt}). "
+            f"Pausing retries for this profile until {info[field]:%Y-%m-%d %H:%M}; other profiles continue.")
+    elif kind != "close_failed":   # close failures have their own throttled message
+        log(f"[{profile}] {what} (attempt {decision.attempt}) -- retry after {decision.minutes:g} min, "
+            f"at {info[field]:%H:%M}.")
+    diagnostic_event("retry_scheduled", profile=profile, kind=kind, classification=decision.classification,
+                     attempt=decision.attempt, minutes=decision.minutes, parked=decision.parked,
+                     needs_attention=decision.needs_attention)
+    if field == "backoff_until":
+        save_state(state)
+    return decision
+
+def record_launch_failure(profile, info, kind="launch_failed"):
+    """Apply classified, bounded backoff after a failed launch attempt."""
+    return schedule_retry(profile, info, kind)
 
 CLOSE_LOG_INTERVAL_MINUTES = 5
 
@@ -286,6 +317,11 @@ def record_launch_success(profile, info, new_hwnd, hit, state, readable=True):
     main loop keeps re-checking it every cycle."""
     info["fail_count"] = 0
     info["backoff_until"] = None
+    # Launch-type retry counters end with a successful launch; the close counter only
+    # survives while the same limited window is still failing to close.
+    info["retry_attempts"] = {k: v for k, v in (info.get("retry_attempts") or {}).items()
+                              if k == "close_failed" and hit}
+    info["close_retry_at"] = None
     info["unverified_since"] = None
     info["unreadable_first"] = None
     if not hit and readable:
@@ -305,6 +341,7 @@ def record_launch_success(profile, info, new_hwnd, hit, state, readable=True):
             info["pending_reset_at"] = None
             info["close_log_at"] = None
             info["close_fail_log_at"] = None
+            info["retry_attempts"] = {}
             info["batch_complete"] = True
         else:
             # Keep tracking a window that did not close so the watcher can try again.
@@ -313,9 +350,12 @@ def record_launch_success(profile, info, new_hwnd, hit, state, readable=True):
             # Keep this profile at the head of the one-at-a-time queue until
             # its limited window has closed successfully, including reset retries.
             info["batch_complete"] = False
+            decision = schedule_retry(profile, info, "close_failed", field="close_retry_at")
             if _log_allowed(info, "close_fail_log_at"):
-                log(f"[{profile}] window could not be closed yet; reset time {new_reset_at:%Y-%m-%d %H:%M} is saved. "
-                    "Keeping it under monitoring before advancing.")
+                log(f"[{profile}] window could not be closed yet (attempt {decision.attempt}); reset time "
+                    f"{new_reset_at:%Y-%m-%d %H:%M} is saved. Next close attempt at "
+                    f"{info['close_retry_at']:%H:%M:%S}; keeping it under monitoring before advancing"
+                    f"{' - NEEDS ATTENTION: please close this window manually' if decision.needs_attention else ''}.")
     elif not user32.IsWindow(new_hwnd):
         # Closed (by the user or by Chrome) while it was still loading: there is
         # nothing to verify, so don't track a dead handle or claim anything about it.
@@ -974,6 +1014,10 @@ def launch_profile(profile, index, restore_focus_to=None):
                 stderr=subprocess.DEVNULL,
                 creationflags=subprocess.CREATE_NO_WINDOW
             )
+        except (FileNotFoundError, NotADirectoryError) as exc:
+            # The Chrome executable itself is missing: retrying soon cannot help.
+            log(f"[{profile}] launch failed permanently: {exc}")
+            return None, None, False, "failed_permanent"
         except Exception as exc:
             log(f"[{profile}] launch failed: {exc}")
             return None, None, False, "failed"
@@ -1119,6 +1163,10 @@ def inspect_profile_once(profile, index, state, initial_pass):
         info["unread_start"] = None
         hwnd = None
 
+    if (hwnd is not None and info.get("close_retry_at") is not None
+            and now < info["close_retry_at"]):
+        return "waiting"   # a limited window that would not close: wait for the next scheduled attempt
+
     if hwnd is None:
         if info.get("reopen_at") is not None and now < info["reopen_at"]:
             return "waiting"
@@ -1127,9 +1175,12 @@ def inspect_profile_once(profile, index, state, initial_pass):
         hwnd, _, _, launch_status = launch_profile(profile, index)
         if launch_status in ("locked", "already_running"):
             # Do not launch a duplicate or assume an unidentifiable running window is clear.
+            # Retry later with a growing, bounded delay instead of every cycle.
+            schedule_retry(profile, info, launch_status)
             return "waiting"
         if hwnd is None:
-            record_launch_failure(profile, info)
+            record_launch_failure(profile, info,
+                                  "chrome_not_found" if launch_status == "failed_permanent" else "launch_failed")
             return "failed"
         info["hwnd"] = hwnd
         info["launched_at"] = datetime.now()
@@ -1143,9 +1194,7 @@ def inspect_profile_once(profile, index, state, initial_pass):
     if not user32.IsWindow(hwnd):
         info["hwnd"] = None
         info["launched_at"] = None
-        info["backoff_until"] = datetime.now() + timedelta(seconds=60)
-        save_state(state)
-        log(f"[{profile}] window disappeared before its page could be verified; retrying this profile later.")
+        schedule_retry(profile, info, "window_disappeared")
         return "failed"
 
     page_nodes = _last_scan_info[2]
@@ -1171,7 +1220,13 @@ def inspect_profile_once(profile, index, state, initial_pass):
     if not readable:
         info["unverified_since"] = info.get("unverified_since") or datetime.now()
         info["unread_start"] = info.get("unread_start") or datetime.now()
-        log(f"[{profile}] page is not readable yet; keeping this profile open and rechecking it before moving on. {scan_diag()}")
+        waited = (datetime.now() - info["unverified_since"]).total_seconds() / 60
+        level = retry_policy.unverified_level(waited)
+        if _log_allowed(info, "unverified_log_at", minutes=(1 if level == 0 else UNREADABLE_WARN_MINUTES)):
+            attention = (" NEEDS ATTENTION: this page has been unverified for "
+                         f"{waited:.0f} min; the Toolkit will not skip it." if level == 2 else "")
+            log(f"[{profile}] page is not readable yet; keeping this profile open and rechecking it before "
+                f"moving on. {scan_diag()}{attention}")
         save_state(state)
         return "unverified"
 

@@ -1,6 +1,6 @@
 Chrome Opener Toolkit
-Version: 1.4.0
-Release: Phase 8 - Reset Time Validation
+Version: 1.5.0
+Release: Phase 9 - Smart Retry
 Release date: 2026-12-18
 
 This file identifies the documented toolkit version.

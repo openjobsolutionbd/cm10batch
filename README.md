@@ -1,6 +1,6 @@
 # Chrome Opener Toolkit
 
-**Current documented version:** 1.4.0  
+**Current documented version:** 1.5.0  
 **Platform:** Windows 10/11  
 **Primary browser:** Google Chrome  
 **Status:** Active development; Windows end-to-end validation is still required.
@@ -43,6 +43,8 @@ Some older documentation filenames retain the _BN suffix for compatibility, but 
 | tests/test_limit_detection.py | Unit tests for limit detection rules. |
 | reset_time.py | Phase 8 reset-time parsing, validation and reopen decision. |
 | tests/test_reset_time.py | Unit tests for reset-time parsing, validation and date boundaries. |
+| retry_policy.py | Phase 9 classified, bounded retry schedules and parking. |
+| tests/test_retry_policy.py | Unit tests for retry classification, backoff, parking and the retry scheduler. |
 | state_recovery.py | Validates persisted state and safely recovers from the backup file. |
 | tests/test_duplicate_profile_guard.py | Unit tests for duplicate profile launch protection. |
 | tests/test_state_recovery.py | Unit tests for state validation, backup fallback, and preservation. |
