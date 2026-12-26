@@ -2,6 +2,20 @@
 
 All notable repository changes are recorded here. Dates use ISO format (YYYY-MM-DD).
 
+## 1.13.0 - 2026-12-18
+
+Phase 17 - Dashboard.
+
+### Added
+- `dashboard.py`: builds the status snapshot and renders a plain-text table (ASCII, fits a normal console).
+- The Toolkit writes `status.json` (atomically, at most every 5 s, and on start and stop). It holds profile folder names, statuses and times only, never page text.
+- `Chrome_Opener_Dashboard.py`: read-only viewer (`py Chrome_Opener_Dashboard.py [--watch]`); no `.bat` file.
+- Shows detected / open / inspected / limited / pending profiles, saved reset times, close-pending (`reset*`) and retry times, failure counts, health issues, pending and failed operations, application status, current profile, next scheduled event and the resource summary. A stale snapshot or a dead process is reported as not running instead of showing old data.
+- `docs/DASHBOARD.md`, `tests/test_dashboard.py` (includes real runs of the viewer in a separate process); `.gitignore` covers `status.json`.
+
+### Notes
+- The viewer was run for real on sample data; the Toolkit side (writing the snapshot while Chrome runs) is verified by stub tests only. No Windows end-to-end validation yet.
+
 ## 1.12.0 - 2026-12-18
 
 Phase 16 - Log Rotation.
