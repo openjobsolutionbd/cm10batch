@@ -2,6 +2,24 @@
 
 All notable repository changes are recorded here. Dates use ISO format (YYYY-MM-DD).
 
+## 1.11.0 - 2026-12-18
+
+Phase 15 - Safe Shutdown.
+
+### Fixed
+- The shutdown script closed Chrome while the monitor was still running, so the monitor could relaunch windows or write state in the middle of the shutdown. The Toolkit is now stopped first.
+
+### Added
+- `shutdown_coordination.py`: a `shutdown.request` file the Toolkit polls (nothing is signalled or killed), process check, bounded wait.
+- Shutdown order enforced by `Chrome_Opener_Shut_Down.py`: stop the Toolkit (it saves state and exits without waiting for a key press), close Chrome normally, clean old temp files, request a normal Windows shutdown. If the Toolkit does not stop within 150 s the shutdown is cancelled and nothing is forced.
+- Console-close / logoff / system-shutdown handler that saves state and releases the session marker.
+- A chat scan pauses on a stop request and keeps its progress.
+- `Chrome_Opener_Close_All.py` warns when a Toolkit is running.
+- `docs/SHUTDOWN_AND_CLEANUP.md` section, `tests/test_shutdown_coordination.py`, `tests/test_safe_shutdown_structure.py` (including a check that no script uses taskkill, kill, terminate or `/f`).
+
+### Notes
+- Unit and structural tests only; a real Windows shutdown has not been exercised.
+
 ## 1.10.0 - 2026-12-18
 
 Phase 14 - Crash Recovery.
