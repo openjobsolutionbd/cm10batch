@@ -1,6 +1,6 @@
 Chrome Opener Toolkit
-Version: 1.5.0
-Release: Phase 9 - Smart Retry
+Version: 1.6.0
+Release: Phase 10 - Continue / Try Again Detection
 Release date: 2026-12-18
 
 This file identifies the documented toolkit version.

@@ -2,6 +2,26 @@
 
 All notable repository changes are recorded here. Dates use ISO format (YYYY-MM-DD).
 
+## 1.6.0 - 2026-12-18
+
+Phase 10 - Continue / Try Again Detection (integrated).
+
+The feature itself was written earlier on branch `phase-10-continue-retry-detection` (based on 1.0.9) and had not been merged. In this release it is merged with, and checked against, the work of Phases 4-9.
+
+### Included from that branch
+- `chat_action_rules.py`: exact-label, context-aware matching for in-chat Continue / Try again controls (header buttons and unrelated buttons are rejected).
+- One-time per-profile scan of the Claude chat list: chats are opened one at a time, each is loaded and verified stable before inspection, each chat is inspected once, and progress is saved so a restart does not repeat chats.
+- Click verification, duplicate-click suppression, incomplete-scan retry after 15 minutes, persisted fields `chat_scan_completed`, `chat_scan_seen`, `chat_action_clicked`, `next_chat_scan_at`.
+- `docs/CONTINUE_TRY_AGAIN_DETECTION.md`, `tests/test_chat_action_rules.py`, extended state-validation tests.
+
+### Integration fixes
+- Merge conflicts resolved against the new scheduler, processing manager, page-load, detection, reset-time and retry code; state schema now carries both `pending_reset_at` and the chat-scan fields.
+- The chat scan runs only after the page is verified readable and has no limit, inside the current profile's turn, never in parallel.
+- Documentation of the focus / Ctrl+W behaviour added.
+
+### Notes
+- Unit tests and static checks only. The scanner depends on Claude's current English accessibility labels and has never been run against a real Windows session by this release process; real end-to-end validation is required.
+
 ## 1.5.0 - 2026-12-18
 
 Phase 9 - Smart Retry.

@@ -24,7 +24,8 @@ Keep the Python scripts, helper modules, tests, profile_state.json, and activity
 4. The monitor opens one profile, waits for its page to become readable and stable, inspects it, and only then proceeds to the next profile. It processes every detected profile in order; there is no seven-window cap or fixed profile-count cap.
 5. A profile with no detected limit remains open. A limited profile is normally closed and its reset time is saved for a later individual reopen.
 6. After the last profile has been inspected, the initial pass does not restart from the first profile. Only profiles with saved reset times are eligible for later reopen attempts.
-7. Check activity_log.txt for sequential inspection, detected limit messages, and reopen schedules.
+7. After a profile's current page is verified, the toolkit checks its Claude chat list for eligible Continue / Try again actions. It waits for each chat to become readable and stable, checks each saved chat title once, and records progress so completed chats are not reopened after a restart.
+8. Check activity_log.txt for sequential inspection, detected limit messages, Continue / Try again actions, and reopen schedules.
 
 Closing existing Chrome windows before starting is recommended because Chrome may ignore new command-line flags when an existing Chrome process is already running.
 
@@ -62,6 +63,12 @@ Run:
 ~~~bat
 py -m pip install psutil uiautomation
 ~~~
+
+### Continue / Try again is not detected
+- Confirm the chat scan is not already marked complete in profile_state.json.
+- Check activity_log.txt for chat-list load, conversation load, and action-click verification messages.
+- Claude's current UI Automation labels and layout must match the documented contextual rules; a page-header Continue button is intentionally ignored.
+- A failed or unreadable chat remains pending and may be retried after 15 minutes; already inspected chats are skipped.
 
 ### Claude's limit message is not detected
 - Restart the monitor after updating the code.
