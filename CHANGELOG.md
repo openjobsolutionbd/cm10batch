@@ -2,6 +2,16 @@
 
 All notable repository changes are recorded here. Dates use ISO format (YYYY-MM-DD).
 
+## 1.14.1 - 2026-12-20
+
+Documentation update. No program code changed.
+
+### Added
+- `docs/PROJECT_STATUS_BN.md`: a plain-Bengali status document - what the problems were and which version fixed each, how each part was verified and what has not been tested (real Windows + Chrome), open decisions (close a window that shows a limit later, legacy `.bat` files, personal data tracked in the repository), what is not yet on GitHub, privacy notes, and a map of the documentation.
+
+### Changed
+- README links the new document; `docs/USER_GUIDE_BN.md` refers to it and shows the current version.
+
 ## 1.14.0 - 2026-12-18
 
 Phase 18 - Final Health Check and release.
